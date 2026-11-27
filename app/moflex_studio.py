@@ -1820,6 +1820,16 @@ def check_audio_decodes(job, info, src):
     clean track from the same file to pick instead -- the user can stop and change it now."""
     aud = job.get('audio') or {}
     sels = [('main', aud.get('main') or {})] + [(f'track {i + 2}', x) for i, x in enumerate(aud.get('extra') or []) if x]
+    picked = {}
+    for name, sel in sels:   # the same track twice (e.g. the main was switched to the one already added as track 2)
+        if 'stream' not in sel:
+            continue
+        k = (os.path.abspath(sel.get('file') or src), int(sel['stream']), float(sel.get('offset') or 0))
+        if k in picked:
+            warn(job, f'audio {name} is the same track as audio {picked[k]} (stream {k[1]}) -- it is in the file twice;'
+                      ' remove one to save space')
+        else:
+            picked[k] = name
     seen = set()
     for name, sel in sels:
         if 'stream' not in sel or (sel.get('file') and os.path.abspath(sel['file']) != os.path.abspath(src)):
@@ -1861,8 +1871,11 @@ def audio_wav(sel, default_file, work, tag, job=None):
         # audio must not outlast the picture: the encoder writes the leftover as blocks with no
         # sync markers, which players can't time (length 0:00, seeking broken in older players)
         cut = trim_wav(p, vd)
-        if cut > 0.5:
-            warn(job, f'audio track "{tag}" ran {clock(cut)} past the end of the video -- trimmed to {clock(vd)}')
+        if cut >= 1.0:   # under a second (often just how the source's tracks end) is trimmed quietly
+            span = f'{cut:.1f} s' if cut < 60 else clock(cut)
+            warn(job, f'audio track "{tag}" ran {span} past the end of the video -- trimmed to {clock(vd)}')
+        elif cut > 0.05:
+            log(f'  audio track "{tag}": the last {cut:.2f} s ran past the video and was trimmed', 'super')
     return p
 
 def load_wav(path):
