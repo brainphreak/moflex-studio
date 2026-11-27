@@ -1782,11 +1782,80 @@ def shift_sub(p, offset, work, n):
         return msm.shift_ass(p, os.path.join(work, f'sub{n}.shift.ass'), float(offset))
     return msm.shift_srt(p, os.path.join(work, f'sub{n}.shift.srt'), float(offset))
 
+# FFmpeg lines that mean a piece of audio/video could not be decoded (it is dropped: a gap)
+DECODE_ERR = re.compile(r'Error (submitting packet|while decoding)|Invalid data found|corrupt|decode_slice', re.I)
+
+def decode_errors(lines):
+    """FFmpeg error output -> (pieces it could not decode, Counter of the distinct messages)"""
+    import collections
+    n = sum(1 for l in lines if DECODE_ERR.search(l))
+    msgs = collections.Counter(re.sub(r'\[[^\]]*@ (0x)?[0-9a-fA-F]+\]\s*', '', l).strip() for l in lines if l.strip())
+    return n, msgs
+
+def log_tool_errors(msgs, stage, top=4):
+    """FFmpeg's error lines summed up: each distinct message once, with how often it came"""
+    for m, k in msgs.most_common(top):
+        log(f'  ffmpeg: {m[:200]}' + (f'  (x{k:,})' if k > 1 else ''), stage)
+    if len(msgs) > top:
+        log(f'  ffmpeg: ... and {len(msgs) - top} other messages', stage)
+
+_decode_cache = {}
+def audio_decode_check(path, stream):
+    """decode one audio stream of `path` to nowhere: (pieces that failed, Counter of messages).
+    A full pass -- a DTS-HD track of a 90-minute film takes ~30 s, AC3 a few seconds."""
+    key = (os.path.abspath(path), int(stream))
+    if key not in _decode_cache:
+        r = run_quiet([FFMPEG, '-v', 'error', '-nostats', '-i', path, '-map', f'0:{int(stream)}', '-f', 'null', '-'])
+        _decode_cache[key] = decode_errors(r.stderr.splitlines())
+    return _decode_cache[key]
+
+def track_desc(a):
+    return f"stream {a['index']}, {(a.get('codec') or '?').upper()}" + \
+           (f", {a['lang']}" if a.get('lang') not in (None, '', 'und') else '') + \
+           (f", {a['channels']} ch" if a.get('channels') else '') + (f' "{a["title"]}"' if a.get('title') else '')
+
+def check_audio_decodes(job, info, src):
+    """before the long encode: decode the source's audio tracks the job uses. A damaged track (e.g. a
+    DTS-HD MA rip with parts missing their core: FFmpeg drops each such packet) is reported with a
+    clean track from the same file to pick instead -- the user can stop and change it now."""
+    aud = job.get('audio') or {}
+    sels = [('main', aud.get('main') or {})] + [(f'track {i + 2}', x) for i, x in enumerate(aud.get('extra') or []) if x]
+    seen = set()
+    for name, sel in sels:
+        if 'stream' not in sel or (sel.get('file') and os.path.abspath(sel['file']) != os.path.abspath(src)):
+            continue
+        st = int(sel['stream'])
+        a = next((x for x in info['audio'] if x['index'] == st), None)
+        if a is None or st in seen:
+            continue
+        seen.add(st)
+        log(f'checking that audio {name} ({track_desc(a)}) decodes cleanly...', 'check')
+        n, msgs = audio_decode_check(src, st)
+        if not n:
+            continue
+        log_tool_errors(msgs, 'check')
+        clean = [o for o in info['audio'] if o['index'] != st and not audio_decode_check(src, o['index'])[0]]
+        same = [o for o in clean if (o.get('lang') or 'und') == (a.get('lang') or 'und')]
+        tip = ''
+        if same or clean:
+            o = (same or clean)[0]
+            tip = f' -- {track_desc(o)} in the same file decodes cleanly: choose it in the audio list instead'
+        warn(job, f'audio {name} ({track_desc(a)}) has {n:,} pieces FFmpeg cannot decode; they will be gaps'
+                  f' in the sound{tip}')
+        job.setdefault('_bad_audio', []).append(st)
+
 def audio_wav(sel, default_file, work, tag, job=None):
     msm, _, _ = tools()
     f = sel.get('file') or default_file
     p = os.path.join(work, f'audio.{tag}.wav')
-    p = msm.extract_normalized(f, int(sel['stream']), p, tag, float(sel.get('offset') or 0))
+    errs = []
+    p = msm.extract_normalized(f, int(sel['stream']), p, tag, float(sel.get('offset') or 0), errs=errs)
+    if errs:
+        n, msgs = decode_errors(errs)
+        log_tool_errors(msgs, 'super')
+        if n and job is not None and not (os.path.abspath(f) == os.path.abspath(job.get('source') or '') and int(sel['stream']) in job.get('_bad_audio', ())):
+            warn(job, f'audio track "{tag}" had {n:,} pieces FFmpeg could not decode -- gaps in the sound'
+                      f' (stream {sel["stream"]} of {os.path.basename(f)})')
     vd = (job or {}).get('_video_dur')
     if vd:
         # audio must not outlast the picture: the encoder writes the leftover as blocks with no
@@ -2300,6 +2369,7 @@ def run_job(jobfile):
                 aud['main'] = {'stream': info['audio'][0]['index'], 'lang': (info['audio'][0]['lang'] or 'eng')[:3]}
             check_fat32(estimate_size(job, info), 'The output would be about')
             check_source_lengths(job, info)
+            check_audio_decodes(job, info, src)
             n_alt = len(versions_to_encode(job))
             per = ['moflex'] if use_open(job) else ['avi', 'moflex']     # the open encoder reads the source itself
             total = 1 + len(per) * (1 + n_alt) + (1 if conv else 0)

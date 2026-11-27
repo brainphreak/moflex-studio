@@ -2340,6 +2340,44 @@ namespace MoflexStudio
         {
             if (txtLog.TextLength > 200000) txtLog.Text = txtLog.Text.Substring(100000);
             txtLog.AppendText(s + "\r\n");
+            if (jobLog != null)
+                try { File.AppendAllText(jobLog, s + "\r\n", new UTF8Encoding(false)); } catch { jobLog = null; }
+        }
+
+        // each job's log also goes to app\logs\<date time> <name>.log (the window keeps only the last part)
+        string jobLog;
+        // a tool's error output repeated over and over (FFmpeg on a damaged track prints a line per
+        // packet): the first few times shown, the rest counted and summed up when the job ends
+        readonly Dictionary<string, int> logRepeats = new Dictionary<string, int>();
+        static readonly Regex LogAddr = new Regex(@" @ (0x)?[0-9a-fA-F]{6,}");
+        void LogTool(string s)
+        {
+            string key = LogAddr.Replace(s, "").Trim();
+            int n; logRepeats.TryGetValue(key, out n); logRepeats[key] = ++n;
+            if (n <= 3) Log(s);
+            else if (n == 4) { Log("  (this line keeps repeating: the rest are counted and listed when the job ends)"); }
+        }
+        void LogRepeatsSummary()
+        {
+            foreach (var kv in logRepeats.Where(kv => kv.Value > 3))
+                Log(string.Format("repeated: {0}  -- {1:N0} times in all", kv.Key, kv.Value));
+            logRepeats.Clear();
+        }
+        void OpenJobLog(string name)
+        {
+            jobLog = null; logRepeats.Clear();
+            try
+            {
+                string dir = Path.Combine(appDir, "logs");
+                Directory.CreateDirectory(dir);
+                string safe = new string((name ?? "job").Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c).ToArray());
+                if (safe.Length > 80) safe = safe.Substring(0, 80);
+                jobLog = Path.Combine(dir, DateTime.Now.ToString("yyyy-MM-dd HHmmss") + " " + safe + ".log");
+                // keep the newest 100
+                foreach (var old in new DirectoryInfo(dir).GetFiles("*.log").OrderByDescending(f => f.Name).Skip(99))
+                    try { old.Delete(); } catch { }
+            }
+            catch { jobLog = null; }
         }
 
         void SetRunningUi(bool on)
@@ -2394,7 +2432,9 @@ namespace MoflexStudio
                 return;
             }
             running = q; q.Status = "Starting"; q.Error = ""; RefreshQ(q); SaveQueue();
-            Log("=== " + QName(q));
+            OpenJobLog(QName(q));
+            Log("=== " + QName(q) + "   (" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + ")");
+            if (jobLog != null) Log("log file: " + jobLog);
             string jf = Path.Combine(Path.GetTempPath(), "moflex_studio_job_" + Guid.NewGuid().ToString("N") + ".json");
             File.WriteAllText(jf, J.Dump(q.Job), new UTF8Encoding(false));
             lblStage.Text = "Starting: " + QName(q); lblDetail.Text = ""; pbStage.Style = ProgressBarStyle.Blocks; pbStage.Value = 0;
@@ -2406,7 +2446,7 @@ namespace MoflexStudio
                 if (e.Data == null) return;
                 UI(() => { var m = OnEvent(q, e.Data); if (m != null) lastError = m; });
             };
-            p.ErrorDataReceived += (s, e) => { if (!string.IsNullOrWhiteSpace(e.Data)) UI(() => Log(e.Data)); };
+            p.ErrorDataReceived += (s, e) => { if (!string.IsNullOrWhiteSpace(e.Data)) UI(() => LogTool(e.Data)); };
             p.Exited += (s, e) =>
             {
                 // drain the redirected output first, so 'done' is handled before the exit
@@ -2421,6 +2461,9 @@ namespace MoflexStudio
                     if (lastError != null) { q.Status = "Error"; q.Error = lastError; Log("! " + q.Error); }
                     else { q.Status = "Interrupted"; q.Error = ""; Log("! interrupted (the backend was stopped from outside, exit code " + code + "); it will run again on Start"); }
                 }
+                LogRepeatsSummary();
+                Log("=== " + q.Status + "   (" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + ")");
+                jobLog = null;
                 if (!q.Status.StartsWith("Done")) DeleteWork(currentWork);
                 currentWork = "";
                 RefreshQ(q); SaveQueue();
@@ -2429,7 +2472,7 @@ namespace MoflexStudio
             };
             Native.ResetHidden();
             try { p.Start(); Native.KillWithApp(p); proc = p; p.BeginOutputReadLine(); p.BeginErrorReadLine(); }
-            catch (Exception ex) { q.Status = "Error"; q.Error = ex.Message; RefreshQ(q); Log("! " + ex.Message); running = null; SetRunningUi(false); }
+            catch (Exception ex) { q.Status = "Error"; q.Error = ex.Message; RefreshQ(q); Log("! " + ex.Message); jobLog = null; running = null; SetRunningUi(false); }
         }
 
         void UI(Action a) { try { if (!IsDisposed && IsHandleCreated) BeginInvoke(a); } catch { } }
