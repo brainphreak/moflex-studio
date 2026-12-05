@@ -500,7 +500,8 @@ namespace MoflexStudio
         static readonly string[] KindShelf = { "Movies", "TV Shows", "Shorts", "Music Videos" };
         bool fillingEditor;
         ComboBox cmbKind, cmbResults, cmbCategory, cmbFormat; TextBox txtQuery, txtTitle, txtEpTitle, txtGenres, txtYear, txtRuntime, txtDate, txtDesc;
-        NumericUpDown numS, numE; PictureBox picArt; Label lblArt; Button btnArtKeep;
+        NumericUpDown numS, numE, numQS, numQE; // the info's season/episode; the search's (like Title and the search text)
+        PictureBox picArt; Label lblArt; Button btnArtKeep;
         TextBox txtOutDir, txtOutName; Label lblAutoName; CheckBox chkSuper, chkOverwrite;
         CheckBox chkCarry, chkRememberOut;
         TextBox txtToken, txtDefOut; NumericUpDown numDefBitrate; Label lblTools; Button btnDownload; ComboBox cmbEncoder;
@@ -714,14 +715,25 @@ namespace MoflexStudio
             cmbKind.Items.AddRange(new object[] { "Movie", "TV episode", "Short", "Music video" }); cmbKind.SelectedIndex = 0;
             txtQuery = Add(tInfo, new TextBox { Left = 104, Top = 8, Width = 236 });
             L(tInfo, "S", 346, 8, 14);
-            numS = Add(tInfo, new NumericUpDown { Left = 362, Top = 8, Width = 44, Minimum = 0, Maximum = 99 });
+            numQS = Add(tInfo, new NumericUpDown { Left = 362, Top = 8, Width = 44, Minimum = 0, Maximum = 99 });
             L(tInfo, "E", 410, 8, 14);
-            numE = Add(tInfo, new NumericUpDown { Left = 426, Top = 8, Width = 50, Minimum = 0, Maximum = 999 });
+            numQE = Add(tInfo, new NumericUpDown { Left = 426, Top = 8, Width = 50, Minimum = 0, Maximum = 999 });
+            tips.SetToolTip(numQS, "Season to look up: picking the show fetches this episode's title and description.");
+            tips.SetToolTip(numQE, "Episode to look up: picking the show fetches this episode's title and description.");
             var bSearch = Add(tInfo, new Button { Text = "Search TMDB", Left = 482, Top = 7, Width = 106, Height = 25 });
             cmbResults = Add(tInfo, new ComboBox { Left = 8, Top = 38, Width = 580, DropDownStyle = ComboBoxStyle.DropDownList });
             int ly = 70;
             L(tInfo, "Title", 8, ly, 62); txtTitle = Add(tInfo, new TextBox { Left = 72, Top = ly, Width = 362 });
-            L(tInfo, "Episode", 8, ly + 28, 62); txtEpTitle = Add(tInfo, new TextBox { Left = 72, Top = ly + 28, Width = 362 });
+            // the episode as saved in the file and its name: filled in by a TMDB pick, yours to change
+            L(tInfo, "Episode", 8, ly + 28, 62);
+            L(tInfo, "S", 72, ly + 28, 14);
+            numS = Add(tInfo, new NumericUpDown { Left = 88, Top = ly + 28, Width = 44, Minimum = 0, Maximum = 99 });
+            L(tInfo, "E", 138, ly + 28, 14);
+            numE = Add(tInfo, new NumericUpDown { Left = 154, Top = ly + 28, Width = 50, Minimum = 0, Maximum = 999 });
+            txtEpTitle = Add(tInfo, new TextBox { Left = 210, Top = ly + 28, Width = 224 });
+            tips.SetToolTip(numS, "Season, as saved in the file and used in its name (S01e05).");
+            tips.SetToolTip(numE, "Episode, as saved in the file and used in its name (S01e05).");
+            tips.SetToolTip(txtEpTitle, "Episode title, as saved in the file and used in its name.");
             L(tInfo, "Genres", 8, ly + 56, 62); txtGenres = Add(tInfo, new TextBox { Left = 72, Top = ly + 56, Width = 362 });
             L(tInfo, "Year", 8, ly + 84, 62); txtYear = Add(tInfo, new TextBox { Left = 72, Top = ly + 84, Width = 50 });
             L(tInfo, "Minutes", 130, ly + 84, 52); txtRuntime = Add(tInfo, new TextBox { Left = 184, Top = ly + 84, Width = 44 });
@@ -749,7 +761,7 @@ namespace MoflexStudio
             cmbResults.SelectedIndexChanged += async delegate { await TmdbPick(); };
             cmbKind.SelectedIndexChanged += delegate
             {
-                bool tv = cmbKind.SelectedIndex == 1; numS.Enabled = numE.Enabled = txtEpTitle.Enabled = tv;
+                bool tv = cmbKind.SelectedIndex == 1; numS.Enabled = numE.Enabled = numQS.Enabled = numQE.Enabled = txtEpTitle.Enabled = tv;
                 // the shelf follows the type, unless it has been pointed at a shelf of its own (Anime...)
                 if (!fillingEditor && (cmbCategory.Text.Trim() == "" || KindShelf.Contains(cmbCategory.Text.Trim())))
                     cmbCategory.Text = KindShelf[Math.Max(0, cmbKind.SelectedIndex)];
@@ -1522,6 +1534,7 @@ namespace MoflexStudio
             cmbKind.SelectedIndex = ki;
             fillingEditor = false;
             numS.Value = se.Length == 2 ? Math.Min(99, J.I(se[0])) : 0; numE.Value = se.Length == 2 ? Math.Min(999, J.I(se[1])) : 0;
+            numQS.Value = numS.Value; numQE.Value = numE.Value;      // the search starts from the file's, like its title
             txtQuery.Text = txtTitle.Text != "" ? txtTitle.Text : J.S(J.G(J.G(pr, "parsed"), "title"));
             cmbResults.Items.Clear();
             btnArtKeep.Enabled = J.B(J.G(J.G(pr, "moflex"), "art"));
@@ -2015,7 +2028,7 @@ namespace MoflexStudio
             var it = cmbResults.SelectedItem as Item; if (it == null) return;
             bool tv = cmbKind.SelectedIndex == 1;
             var args = new List<string> { "tmdb-details", tv ? "tv" : "movie", J.S(J.G(it.Tag, "id")) };
-            if (tv && numE.Value > 0) args.Add(numS.Value + ":" + numE.Value);   // TMDB has season 0 (specials), no episode 0
+            if (tv && numQE.Value > 0) args.Add(numQS.Value + ":" + numQE.Value);   // TMDB has season 0 (specials), no episode 0
             SetStatus("Getting TMDB details...");
             try
             {
@@ -2029,13 +2042,14 @@ namespace MoflexStudio
                 txtDate.Text = J.S(J.G(d, "date"));
                 txtDesc.Text = J.S(J.G(d, "desc"));
                 txtEpTitle.Text = J.S(J.G(d, "eptitle"));
+                if (tv) { numS.Value = numQS.Value; numE.Value = numQE.Value; }   // the episode looked up is the one saved
                 origShowDesc = J.S(J.G(d, "showdesc"));
                 if (cmbCategory.Text.Trim() == "" || KindShelf.Contains(cmbCategory.Text.Trim()))
                     cmbCategory.Text = J.S(J.G(d, "category"));          // a shelf of its own (Anime...) stays
                 string pu = J.S(J.G(d, "poster_url"));
                 if (pu != "" && currentArtMode == "none") SetArt("url", pu);
                 else if (pu != "") { artUrl = pu; lblArt.Text = "TMDB poster available: press None, then pick the result again to use it."; }
-                SetStatus("Filled from TMDB." + (tv && (numS.Value == 0 || numE.Value == 0) ? " Set S and E, then pick the show again for the episode title." : ""));
+                SetStatus("Filled from TMDB." + (tv && numQE.Value == 0 ? " Set S and E next to the search, then pick the show again for the episode title." : ""));
             }
             catch (Exception ex) { SetStatus("TMDB: " + ex.Message); }
         }
@@ -2125,7 +2139,7 @@ namespace MoflexStudio
             lvAud.Items.Clear(); RenumberAud(); lvVer.Items.Clear(); txtVerLabel.Text = "";
             lvSubs.Items.Clear(); cmbSubFrom.Items.Clear(); txtSubLabel.Text = ""; numSubOffset.Value = 0; RenumberSubs();
             foreach (var t in new[] { txtTitle, txtEpTitle, txtGenres, txtYear, txtRuntime, txtDate, txtDesc, txtQuery, txtOutName }) t.Text = "";
-            cmbResults.Items.Clear(); cmbCategory.Text = "Movies"; cmbFormat.SelectedIndex = 0; cmbKind.SelectedIndex = 0; numS.Value = numE.Value = 0;
+            cmbResults.Items.Clear(); cmbCategory.Text = "Movies"; cmbFormat.SelectedIndex = 0; cmbKind.SelectedIndex = 0; numS.Value = numE.Value = numQS.Value = numQE.Value = 0;
             origShowDesc = ""; btnArtKeep.Enabled = false; SetArt("none", null);
             curTmdbId = "";
             txtOutDir.Text = DefaultOutDir(); chkSuper.Checked = true; chkOverwrite.Checked = false;

@@ -160,9 +160,10 @@ With **2D → 3D (iw3)** ticked, a 2D film becomes a real 3D moflex. [iw3](https
   1. Choose **Movie** or **TV episode**, check the search text (pre-filled from the title), and click **Search TMDB**.
   2. Pick a result from the dropdown. Title, year, genres, runtime, date and description are filled in.
 - **TV episodes:**
-  1. Set **S** (season) and **E** (episode) *before* picking the show, so the episode title and description are fetched too.
-  2. S and E are filled in automatically when the file name contains `S01E05` or `1x05`.
-  3. The file name always uses the two-digit form: `S01e05`, never `S1e5`, so episodes sort in the right order everywhere.
+  1. Set **S** (season) and **E** (episode) next to the search *before* picking the show, so the episode title and description are fetched too.
+  2. Picking the show fills in the episode's own **S**, **E** and title on the **Episode** row, like the title: that's what is saved in the file and used in its name, and you can change it there.
+  3. Both are filled in automatically when the file name contains `S01E05` or `1x05`.
+  4. The file name always uses the two-digit form: `S01e05`, never `S1e5`, so episodes sort in the right order everywhere.
 - **Next episodes:** after you queue a TV episode, a box appears at the bottom of this tab: *Next episodes: use the info and poster of ...*. While it's ticked, every episode you open or drop next gets the same show title, year, genres, category, format and poster. Season and episode come from each file's name, or count up from the last one. If you picked the show from TMDB, each episode's title and description are fetched automatically. That makes a whole season one drag and drop. Untick it to stop. A movie file is never touched by it.
 - **Minutes** is filled in from the length of the file. TMDB's number is only used when the length can't be read.
 - **Type** (Movie, TV episode, Short, Music video) is what the video *is*. **Category** is the shelf it sits on in the CLOWNSEC player. The shelf follows the type (TV episode → TV Shows) unless you pick one of its own, such as **Anime** or **Concerts**; then it stays put. Both are saved in the file.
