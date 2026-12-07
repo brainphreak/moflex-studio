@@ -1010,6 +1010,11 @@ IW3_DEFAULTS = {
     'scene_detect': False,          # "Scene Boundary Detection"
     'preserve_border': True,        # "Preserve Screen Border"
     'crf': 20,                      # the intermediate SBS video (shrunk to 400x240 later anyway)
+    # the largest SBS picture: a 4K source is made 1080 high first (iw3 works on that -- hours less
+    # than on 4K, and the 3DS gets 400x240 anyway) and its SBS kept within 3840 wide, so a kept SBS
+    # is the size of any 1080p 3D film instead of ~7680x2160 (55 GB for a 100-minute film).
+    # '' = the source's own size
+    'max_output': '3840x1080',
     # the intermediate video's encoding and the processing -- speed and the kept SBS file's quality,
     # not the depth (so they don't mark a template "(changed)")
     'preset': 'medium',             # x264 preset: ultrafast .. placebo
@@ -1026,7 +1031,7 @@ IW3_DEFAULTS = {
     'cuda_stream': False,
     'keep_sbs': False,              # keep the 3D SBS video beside the output
 }
-IW3_OUTPUT_KEYS = ('crf', 'preset', 'tune', 'pix_fmt', 'colorspace', 'hwaccel', 'batch_size', 'max_workers',
+IW3_OUTPUT_KEYS = ('crf', 'max_output', 'preset', 'tune', 'pix_fmt', 'colorspace', 'hwaccel', 'batch_size', 'max_workers',
                    'fp16', 'low_vram', 'compile', 'cuda_stream', 'keep_sbs')
 # Templates: the easy choice. Each is IW3_DEFAULTS with a few changes; the name goes into the file's
 # conv3d= label. The user's own are kept in iw3_templates.json beside this file ({name: {label, ...}}).
@@ -1454,6 +1459,9 @@ def iw3_args(c):
     crf = 20 if crf is None or crf == '' else int(crf)     # 0 is a real choice (lossless), not "unset"
     a += ['--video-codec', 'libx264', '--crf', str(crf), '--preset', str(c.get('preset') or 'medium'),
           '--pix-fmt', str(c.get('pix_fmt') or 'yuv420p'), '--colorspace', str(c.get('colorspace') or 'auto')]
+    mo = re.fullmatch(r'\s*(\d+)\s*x\s*(\d+)\s*', str(c.get('max_output') or ''))
+    if mo:
+        a += ['--max-output-width', mo.group(1), '--max-output-height', mo.group(2), '--keep-aspect-ratio']
     if c.get('tune'):
         a += ['--tune', str(c['tune'])]
     if c.get('hwaccel'):
