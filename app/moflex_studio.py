@@ -1629,12 +1629,14 @@ def make_open_moflex(job, info, layout, work, src=None, stage='moflex'):
     if num / den > S['max_fps'] + 0.5:
         den *= 2
     pre.append(f'fps={num}/{den}')
-    # one eye fitted into 400x240, black bars, the picture on an 8-pixel grid (an edge inside a block
-    # would ring into the bar; the official encoder does the same)
+    # one eye fitted into 400x240, a multiple of 8 each way, centred: the bars are always even (2.39:1
+    # 36/36, 1.85:1 12/12, 16:9 8/8 on the 8-pixel block grid), each edge on a multiple of 4 -- a
+    # transform block, so it does not ring into the bar. (Placing the picture on the 8 grid instead
+    # made uneven bars: 2.39:1 got 32 top and 40 bottom.)
     def eye(k):
         return (f'scale=w=iw*sar*{k}:h=ih:flags=lanczos,setsar=1,'
                 'scale=400:240:force_original_aspect_ratio=decrease:force_divisible_by=8:flags=lanczos,'
-                'pad=400:240:floor((ow-iw)/16)*8:floor((oh-ih)/16)*8:black,setsar=1,format=yuv420p')
+                'pad=400:240:(ow-iw)/2:(oh-ih)/2:black,setsar=1,format=yuv420p')
     k = 2 if layout == 'hsbs' else 1
     if is3d:
         tb = f'settb=expr=1/(2*({num}/{den}))'
