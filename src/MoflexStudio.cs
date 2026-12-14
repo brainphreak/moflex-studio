@@ -2183,7 +2183,13 @@ namespace MoflexStudio
             if (banner != "" && !File.Exists(banner)) throw new Exception("the banner image is gone: " + banner);
             if (icon == "") { icon = Path.Combine(dir, id + "_icon.png"); using (var b = CiaAutoIcon(CiaPoster(), CiaShort())) b.Save(icon, ImageFormat.Png); }
             if (banner == "") { banner = Path.Combine(dir, id + "_banner.png"); using (var b = CiaAutoBanner(CiaPoster(), CiaShort(), CiaSub())) b.Save(banner, ImageFormat.Png); }
-            return new Dict {
+            string poster = "";       // the CLOWNSEC Player lists the film with a poster: one drawn for it when it has none
+            if (CiaClownsec && CiaPoster() == null)
+            {
+                poster = Path.Combine(dir, id + "_poster.png");
+                using (var b = CiaAutoPoster(CiaTitle(), CiaSub())) b.Save(poster, ImageFormat.Png);
+            }
+            return new Dict { { "poster", poster },
                 { "enabled", true }, { "short", txtCiaShort.Text.Trim() }, { "long", txtCiaLong.Text.Trim() }, { "publisher", txtCiaPub.Text.Trim() },
                 { "icon", icon }, { "banner", banner }, { "icon_auto", ciaIconFile == "" }, { "banner_auto", ciaBannerFile == "" },
                 { "unique_id", CiaUniqueId() }, { "product_code", CiaProductCode() }, { "only", chkCiaOnly.Checked && chkCiaOnly.Enabled },
@@ -2191,7 +2197,9 @@ namespace MoflexStudio
         }
 
         // ---- several films in one CIA (VidInjector's multi mode: a menu of up to 27 films, each with its picture)
-        class CiaFilm { public string Path, Title, Name, Sub, Picture = ""; public Image Poster; public Dict Probe; }   // Picture: the user's own image ("" = auto)
+        // Title = its name in Nintendo's CIA menu ("Title (Year)"); ListTitle = what the CLOWNSEC Player lists it as (a movie's
+        // title, an episode's own title); Picture = the user's own image ("" = auto)
+        class CiaFilm { public string Path, Title, Name, Sub, ListTitle = "", OrigListTitle = "", Picture = ""; public bool IsEp; public Image Poster; public Dict Probe; }
 
         async Task<CiaFilm> CiaFilmFrom(string path)
         {
@@ -2202,8 +2210,9 @@ namespace MoflexStudio
             int si, ei;
             if (t == "") t = System.IO.Path.GetFileNameWithoutExtension(path);
             f.Name = t;
-            if (int.TryParse(se, out si) && int.TryParse(ep, out ei)) { f.Sub = string.Format("S{0:00}E{1:00}", si, ei); f.Title = (f.Sub + " " + et).Trim(); }
+            if (int.TryParse(se, out si) && int.TryParse(ep, out ei)) { f.Sub = string.Format("S{0:00}E{1:00}", si, ei); f.Title = (f.Sub + " " + et).Trim(); f.IsEp = true; }
             else { f.Sub = y; f.Title = y != "" ? t + " (" + y + ")" : t; }
+            f.ListTitle = f.OrigListTitle = f.IsEp ? (et != "" ? et : f.Sub) : t;
             if (J.B(J.G(mf, "art")))
             {
                 string png = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "moflex_studio_art_" + Guid.NewGuid().ToString("N") + ".png");
@@ -2235,6 +2244,13 @@ namespace MoflexStudio
             var cmbPl = new ComboBox { Left = 540, Top = 186, Width = 96, DropDownStyle = ComboBoxStyle.DropDownList };
             cmbPl.Items.AddRange(new object[] { "CLOWNSEC", "Nintendo" }); cmbPl.SelectedIndex = CiaClownsec ? 0 : 1;
             Func<bool> clown = () => cmbPl.SelectedIndex != 1;
+            Func<CiaFilm, string> shown = f => clown() ? f.ListTitle : f.Title;
+            // the picture the CLOWNSEC Player lists a film with: the user's, its own poster, or one drawn for it
+            Func<CiaFilm, Image> listPoster = f => {
+                if (f.Picture != "") using (var src = Image.FromFile(f.Picture)) return new Bitmap(src, 132, 188);
+                if (f.Poster != null) return new Bitmap(f.Poster, 132, 188);
+                using (var ap = CiaAutoPoster(f.ListTitle != "" ? f.ListTitle : f.Name, f.IsEp ? f.Name + "  " + f.Sub : f.Sub)) return new Bitmap(ap, 132, 188);
+            };
             dlg.Controls.Add(new Label { Text = "Title", Left = 10, Top = 223, Width = 70 });
             var txtT = new TextBox { Left = 82, Top = 220, Width = 330, Enabled = false };
             var picMenu = new PictureBox { Left = 430, Top = 220, Width = 202, Height = 122, BorderStyle = BorderStyle.FixedSingle, SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.FromArgb(40, 40, 40) };
@@ -2277,14 +2293,11 @@ namespace MoflexStudio
                 Native.Cue(txtN, autoName()); Native.Cue(txtL, autoLong());
                 Image mi = null; var sel = lv.SelectedIndices.Count > 0 ? films[lv.SelectedIndices[0]] : null;
                 noteMenu.Text = clown()
-                    ? "CLOWNSEC Player: each film is listed with its own title, info and poster (above). Image... = another poster, put in the CIA's copy (your file isn't changed)."
-                    : "Nintendo player: the selected film's picture in the CIA's menu (drawn from its poster, or Image...).";
-                bPic.Enabled = bPicA.Enabled = sel != null; txtT.Enabled = sel != null && !clown();
+                    ? "CLOWNSEC Player: the selected film's title and poster in the list (an episode: its own title). Changes go in the CIA's copy; your file isn't changed."
+                    : "Nintendo player: the selected film's title and picture in the CIA's menu (the picture is drawn from its poster, or Image...).";
+                bPic.Enabled = bPicA.Enabled = txtT.Enabled = sel != null;
                 if (sel != null) try {
-                    if (clown()) {      // the poster the player lists it with (stretched to the player's 132x188, as the backend does)
-                        if (sel.Picture != "") using (var src = Image.FromFile(sel.Picture)) mi = new Bitmap(src, 132, 188);
-                        else if (sel.Poster != null) mi = new Bitmap(sel.Poster, 132, 188);
-                    }
+                    if (clown()) mi = listPoster(sel);    // (stretched to the player's 132x188, as the backend does)
                     else mi = sel.Picture != "" ? CiaCrop(sel.Picture, 200, 120) : CiaAutoBanner(sel.Poster, sel.Name, sel.Title.StartsWith(sel.Name) ? sel.Sub : sel.Title);
                 } catch { }
                 var o3 = picMenu.Image; picMenu.Image = mi; if (o3 != null) o3.Dispose();
@@ -2296,7 +2309,8 @@ namespace MoflexStudio
             Action refill = () => {
                 int keep = lv.SelectedIndices.Count > 0 ? lv.SelectedIndices[0] : -1;
                 filling = true; lv.BeginUpdate(); lv.Items.Clear();
-                for (int i = 0; i < films.Count; i++) lv.Items.Add(new ListViewItem(new[] { (i + 1).ToString(), films[i].Title, System.IO.Path.GetFileName(films[i].Path) }));
+                for (int i = 0; i < films.Count; i++) lv.Items.Add(new ListViewItem(new[] { (i + 1).ToString(), shown(films[i]), System.IO.Path.GetFileName(films[i].Path) }));
+                lv.Columns[1].Text = clown() ? "Title in the player's list" : "Title in the menu";
                 lv.EndUpdate(); filling = false;
                 if (keep >= films.Count) keep = films.Count - 1;
                 if (keep >= 0) lv.Items[keep].Selected = true;
@@ -2305,11 +2319,12 @@ namespace MoflexStudio
             lv.SelectedIndexChanged += delegate {
                 if (filling) return;
                 var i = lv.SelectedIndices.Count > 0 ? lv.SelectedIndices[0] : -1;
-                filling = true; txtT.Text = i >= 0 ? films[i].Title : ""; filling = false; preview();
+                filling = true; txtT.Text = i >= 0 ? shown(films[i]) : ""; filling = false; preview();
             };
             txtT.TextChanged += delegate {
                 if (filling || lv.SelectedIndices.Count == 0) return;
-                int i = lv.SelectedIndices[0]; films[i].Title = txtT.Text; lv.Items[i].SubItems[1].Text = txtT.Text; preview();
+                int i = lv.SelectedIndices[0]; if (clown()) films[i].ListTitle = txtT.Text; else films[i].Title = txtT.Text;
+                lv.Items[i].SubItems[1].Text = txtT.Text; preview();
             };
             bAdd.Click += async delegate {
                 using (var d = new OpenFileDialog { Title = "Moflex files (in menu order)", Multiselect = true, Filter = "Moflex|*.moflex|All files|*.*" })
@@ -2346,7 +2361,9 @@ namespace MoflexStudio
                 if (f != null) { films[lv.SelectedIndices[0]].Picture = f; preview(); }
             };
             bPicA.Click += delegate { if (lv.SelectedIndices.Count > 0) { films[lv.SelectedIndices[0]].Picture = ""; preview(); } };
-            cmbPl.SelectedIndexChanged += delegate { preview(); };
+            cmbPl.SelectedIndexChanged += delegate {      // the list and the box show the chosen player's title
+                refill(); var i = lv.SelectedIndices.Count > 0 ? lv.SelectedIndices[0] : -1;
+                filling = true; txtT.Text = i >= 0 ? shown(films[i]) : ""; filling = false; };
             bOk.Click += delegate {
                 long total = films.Sum(f => File.Exists(f.Path) ? new FileInfo(f.Path).Length : 0);
                 string err = films.Count < 2 ? "Add at least two films (one film: use the CIA tab's checkbox)."
@@ -2369,6 +2386,13 @@ namespace MoflexStudio
                         using (var b = f.Picture != "" ? CiaCrop(f.Picture, 200, 120) : CiaAutoBanner(f.Poster, f.Name, f.Title.StartsWith(f.Name) ? f.Sub : f.Title)) b.Save(mb, ImageFormat.Png);
                         var mv = new Dict { { "path", f.Path }, { "title", f.Title.Trim() != "" ? f.Title.Trim() : f.Name }, { "banner", mb } };
                         if (f.Picture != "") mv["poster"] = f.Picture;              // (the CLOWNSEC Player: its poster in the list)
+                        else if (f.Poster == null && clown())                       // no poster: the one drawn for it
+                        {
+                            string pp = System.IO.Path.Combine(dir, id + "_poster" + i + ".png");
+                            using (var ap = CiaAutoPoster(f.ListTitle != "" ? f.ListTitle : f.Name, f.IsEp ? f.Name + "  " + f.Sub : f.Sub)) ap.Save(pp, ImageFormat.Png);
+                            mv["poster"] = pp;
+                        }
+                        if (f.ListTitle.Trim() != "" && f.ListTitle.Trim() != f.OrigListTitle) mv["list_title"] = f.ListTitle.Trim();
                         movies.Add(mv);
                     }
                     string key = name() + "|" + longName() + "|" + string.Join("|", films.Select(f => f.Title));
@@ -2438,6 +2462,40 @@ namespace MoflexStudio
                 using (var f = new Font("Segoe UI", ini.Length > 1 ? 17f : 22f, FontStyle.Bold, GraphicsUnit.Pixel))
                 using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
                     g.DrawString(ini, f, Brushes.White, new RectangleF(0, 1, 48, 48), sf);
+            }
+            return b;
+        }
+        // a poster for a film that has none (the CLOWNSEC Player lists it with one): its colour, title and year
+        static Bitmap CiaAutoPoster(string title, string sub)
+        {
+            const int W = 264, H = 376;                  // 2x the player's 132x188
+            var b = new Bitmap(W, H);
+            using (var g = Graphics.FromImage(b))
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+                Color c = CiaHue(title);
+                using (var br = new LinearGradientBrush(new Rectangle(0, 0, W, H), ControlPaint.Light(c, 0.25f), ControlPaint.Dark(c, 0.55f), 75f)) g.FillRectangle(br, 0, 0, W, H);
+                using (var pen = new Pen(Color.FromArgb(90, 255, 255, 255), 2f)) g.DrawRectangle(pen, 10, 10, W - 21, H - 21);
+                var area = new RectangleF(22, 24, W - 44, H - 48);
+                string t = title ?? "";
+                using (var fs = new Font("Segoe UI", 22f, GraphicsUnit.Pixel))
+                using (var sf = new StringFormat { Alignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisWord })
+                {
+                    float subH = sub != "" ? g.MeasureString(sub, fs, (int)area.Width, sf).Height + 10 : 0;
+                    Font ft = null; SizeF ts = SizeF.Empty;
+                    for (float px = 44f; px >= 18f; px -= 2f)
+                    {
+                        if (ft != null) ft.Dispose();
+                        ft = new Font("Segoe UI", px, FontStyle.Bold, GraphicsUnit.Pixel);
+                        ts = g.MeasureString(t, ft, (int)area.Width, sf);
+                        if (ts.Height + subH <= area.Height) break;
+                    }
+                    float y = area.Y + Math.Max(0, (area.Height - ts.Height - subH) / 2);
+                    g.DrawString(t, ft, Brushes.White, new RectangleF(area.X, y, area.Width, Math.Min(ts.Height, area.Height - subH)), sf);
+                    if (sub != "") using (var gr = new SolidBrush(Color.FromArgb(215, 215, 215)))
+                        g.DrawString(sub, fs, gr, new RectangleF(area.X, y + ts.Height + 10, area.Width, subH), sf);
+                    ft.Dispose();
+                }
             }
             return b;
         }

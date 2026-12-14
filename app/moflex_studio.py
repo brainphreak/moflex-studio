@@ -2595,17 +2595,41 @@ def _rgba(png, w, h):
         raise RuntimeError(f'could not read the image {png}')
     return r.stdout
 
-def _film_copy(src, dst, poster, work):
+def _nfo_retitle(sec, title):
+    """NFO0 with a new title: a movie's title=, an episode's eptitle= (title= is its show: the list groups by it)"""
+    msm, _, _ = tools()
+    lines = sec[8:].decode('utf-8', 'replace').split('\n')
+    ep = any(l.strip() == 'kind=episode' for l in lines) or any(l.startswith('season=') for l in lines)
+    key = 'eptitle=' if ep else 'title='
+    val = key + msm.fold_meta(title)
+    for i, l in enumerate(lines):
+        if l.startswith(key):
+            lines[i] = val
+            break
+    else:
+        lines.insert(len(lines) - 1 if lines and lines[-1] == '' else len(lines), val)
+    return section(b'NFO0', '\n'.join(lines).encode('utf-8'))
+
+def _film_copy(src, dst, poster, title, work):
     """the film into the app: copied as it is, or with its poster (the ART5 the player lists it with)
-    swapped for `poster` -- the original file is never changed"""
-    if not poster:
+    and/or its title changed -- in the copy; the original file is never changed. (A plain moflex, with
+    no info of its own, is listed by its file name: the caller names the copy after the title.)"""
+    t = read_trailer(src)
+    has_nfo = any(cc == b'NFO0' for cc, _ in t['sections'])
+    if not poster and not (title and has_nfo):
         shutil.copyfile(src, dst)
         return
-    art, _ = art_section(poster, work)
-    t = read_trailer(src)
-    secs = [s for cc, s in t['sections'] if cc != b'ART5']
-    at = next((i for i, (cc, _) in enumerate(t['sections']) if cc == b'ART5'), None)
-    secs.insert(at if at is not None else min(1, len(secs)), art)   # where it was (else after the NFO0)
+    secs = [(cc, s) for cc, s in t['sections']]
+    if title and has_nfo:
+        secs = [(cc, _nfo_retitle(load_sec(s), title) if cc == b'NFO0' else s) for cc, s in secs]
+    if poster:
+        art, _ = art_section(poster, work)
+        at = next((i for i, (cc, _) in enumerate(secs) if cc == b'ART5'), None)
+        if at is not None:
+            secs[at] = (b'ART5', art)
+        else:                                                         # after the NFO0 (or first)
+            secs.insert(1 if secs and secs[0][0] == b'NFO0' else 0, (b'ART5', art))
+    secs = [s for _, s in secs]
     with open(src, 'rb') as fi, open(dst, 'wb') as fo:
         left = t['base']
         while left > 0:
@@ -2646,14 +2670,17 @@ def build_cia_clownsec(job, final, work, outdir=None):
                            ' (the 3DS SD card is FAT32) -- split them into two CIAs')
     for n, m in enumerate(rows):
         src = os.path.abspath(m['path'])
-        stem = fat_clean(os.path.splitext(os.path.basename(src))[0]) or f'film {n + 1}'
+        title = (_vi9p_text(m.get('list_title')) or '')[:120]
+        has_nfo = bool(read_trailer(src)['nfo'])
+        stem = fat_clean(title if title and not has_nfo else os.path.splitext(os.path.basename(src))[0]) or f'film {n + 1}'
         name, k = stem, 2
         while name.lower() in names:
             name = f'{stem} ({k})'; k += 1
         names.add(name.lower())
         poster = m.get('poster') if m.get('poster') and os.path.exists(m['poster']) else None
-        log(f'film {n + 1}: {os.path.basename(src)}' + (' (with its new poster)' if poster else ''), 'cia')
-        _film_copy(src, os.path.join(films, name + '.moflex'), poster, work)
+        log(f'film {n + 1}: {os.path.basename(src)}' + (' (with its new poster)' if poster else '')
+            + (f' (listed as "{title}")' if title else ''), 'cia')
+        _film_copy(src, os.path.join(films, name + '.moflex'), poster, title, work)
         emit('progress', stage='cia', pct=round(5 + 35 * (n + 1) / len(rows), 1), note=f'film {n + 1} of {len(rows)}')
     with open(vi, 'rb') as f:
         tpl = ctr_banner.film_template_from_vidinjector(f.read(), open(os.path.join(HERE, 'tools', 'film_mask.bin'), 'rb').read())
