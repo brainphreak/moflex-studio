@@ -20,8 +20,8 @@ git archive --format=tar HEAD app moflex-studio.cmd README.md | (mkdir -p "$WORK
 
 pub() {   # pub RID -> $WORK/pub-RID (self-contained; one file on Windows)
     extra=""
-    [ "$1" = win-x64 ] && extra="-p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true"
-    dotnet publish gui/MoflexStudio.csproj -c Release -r "$1" --self-contained true $extra -o "$WORK/pub-$1" >/dev/null
+    [ "$1" = win-x64 ] && extra="-p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true"
+    dotnet publish gui/MoflexStudio.csproj -c Release -r "$1" --self-contained true -p:DebugType=none $extra -o "$WORK/pub-$1" >/dev/null
 }
 
 # ---- Windows
