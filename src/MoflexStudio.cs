@@ -520,6 +520,9 @@ namespace MoflexStudio
         bool CiaClownsec { get { return cmbCiaPlayer == null || cmbCiaPlayer.SelectedIndex != 1; } }
         const string CiaPlayerNoteC = "Subtitles, audio tracks, resume and the film's info all work; it opens on its film list.";
         const string CiaPlayerNoteN = "The 3DS's own player: no subtitles, extra audio tracks or info (the SUPER MOFLEX extras are left out).";
+        // the HOME names are filled in with the automatic ones (and follow Info) until the user types in them; then
+        // theirs stay -- a cleared long name stays blank (none). *Mine = the user's own text.
+        bool ciaShortMine, ciaLongMine, ciaFilling;
         CheckBox chkCia, chkCiaOnly; TextBox txtCiaShort, txtCiaLong, txtCiaPub; PictureBox picCiaIcon, picCiaBanner; Label lblCiaId;
         string ciaIconFile = "", ciaBannerFile = "";
         TextBox txtToken, txtDefOut; NumericUpDown numDefBitrate; Label lblTools; Button btnDownload; ComboBox cmbEncoder;
@@ -792,7 +795,7 @@ namespace MoflexStudio
             };
             bNone.Click += delegate { SetArt("none", null); };
             btnArtKeep.Click += async delegate { await ShowOriginalArt(); };
-            foreach (var c in new Control[] { txtTitle, txtEpTitle, txtYear }) c.TextChanged += delegate { UpdateAutoName(); if (tabs.SelectedIndex == TabCia) UpdateCiaPreview(); else { Native.Cue(txtCiaShort, probe == null ? "" : CiaTitle()); Native.Cue(txtCiaLong, probe == null ? "" : CiaAutoLong()); } };
+            foreach (var c in new Control[] { txtTitle, txtEpTitle, txtYear }) c.TextChanged += delegate { UpdateAutoName(); if (tabs.SelectedIndex == TabCia) UpdateCiaPreview(); else CiaAutoFill(); };
             numS.ValueChanged += delegate { UpdateAutoName(); }; numE.ValueChanged += delegate { UpdateAutoName(); };
 
             // ---- Output
@@ -823,7 +826,7 @@ namespace MoflexStudio
             L(tCia, "HOME name", 10, 96, 84); txtCiaShort = Add(tCia, new TextBox { Left = 96, Top = 96, Width = 300 });
             L(tCia, "HOME long name", 10, 124, 84); txtCiaLong = Add(tCia, new TextBox { Left = 96, Top = 124, Width = 300 });
             L(tCia, "Publisher", 10, 152, 84); txtCiaPub = Add(tCia, new TextBox { Left = 96, Top = 152, Width = 300, Text = "Moflex Studio" });
-            Note(tCia, "Grey = automatic: the title from Info + poster (or the file's own info), and the title and year (an episode: S01E02 and its title). Type to use your own.", 96, 178, 486, 32);
+            Note(tCia, "Filled in from Info + poster (or the file's own info): the title, and the title and year (an episode: S01E02 and its title). Change them as you like; the long name can be blank.", 96, 178, 486, 32);
             L(tCia, "Icon", 10, 220, 84);
             picCiaIcon = Add(tCia, new PictureBox { Left = 96, Top = 220, Width = 96, Height = 96, BorderStyle = BorderStyle.FixedSingle, SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.FromArgb(40, 40, 40) });
             var bIcon = Add(tCia, new Button { Text = "Image...", Left = 96, Top = 322, Width = 64 });
@@ -844,7 +847,8 @@ namespace MoflexStudio
             bBanner.Click += delegate { var f = pickImg("CIA banner (shown at 200x120)"); if (f != null) { ciaBannerFile = f; UpdateCiaPreview(); } };
             bIconAuto.Click += delegate { ciaIconFile = ""; UpdateCiaPreview(); };
             bBannerAuto.Click += delegate { ciaBannerFile = ""; UpdateCiaPreview(); };
-            foreach (var c in new Control[] { txtCiaShort, txtCiaLong }) c.TextChanged += delegate { UpdateCiaPreview(); };
+            txtCiaShort.TextChanged += delegate { if (ciaFilling) return; ciaShortMine = txtCiaShort.Text.Trim() != ""; UpdateCiaPreview(); };   // (emptied: automatic again)
+            txtCiaLong.TextChanged += delegate { if (ciaFilling) return; ciaLongMine = true; UpdateCiaPreview(); };
             chkCiaOnly.CheckedChanged += delegate { if (chkCiaOnly.Checked) chkCia.Checked = true; };
             chkCia.CheckedChanged += delegate { if (!chkCia.Checked) chkCiaOnly.Checked = false; };
             tabs.SelectedIndexChanged += delegate { if (tabs.SelectedIndex == TabCia) UpdateCiaPreview(); };
@@ -1615,7 +1619,11 @@ namespace MoflexStudio
             chkCiaOnly.Checked = chkCiaOnly.Enabled && J.B(J.G(cia, "only"));
             // (a CIA job saved before there was a choice was a Nintendo-player one; otherwise the CLOWNSEC Player)
             cmbCiaPlayer.SelectedIndex = J.Has(cia, "player") ? (J.S(J.G(cia, "player")) == "nintendo" ? 1 : 0) : (J.B(J.G(cia, "enabled")) ? 1 : 0);
-            txtCiaShort.Text = J.S(J.G(cia, "short")); txtCiaLong.Text = J.S(J.G(cia, "long"));
+            {   string sv = J.S(J.G(cia, "short")), lv = J.S(J.G(cia, "long"));
+                ciaShortMine = J.Has(cia, "short_mine") ? J.B(J.G(cia, "short_mine")) : sv != "";
+                ciaLongMine = J.Has(cia, "long_mine") ? J.B(J.G(cia, "long_mine")) : lv != "";   // (older jobs: "" = automatic)
+                ciaFilling = true; txtCiaShort.Text = ciaShortMine ? sv : ""; txtCiaLong.Text = ciaLongMine ? lv : ""; ciaFilling = false;
+                CiaAutoFill(); }
             txtCiaPub.Text = J.Has(cia, "publisher") ? J.S(J.G(cia, "publisher")) : "Moflex Studio";
             ciaIconFile = J.B(J.G(cia, "icon_auto")) ? "" : J.S(J.G(cia, "icon"));
             ciaBannerFile = J.B(J.G(cia, "banner_auto")) ? "" : J.S(J.G(cia, "banner"));
@@ -2129,8 +2137,16 @@ namespace MoflexStudio
             string t = J.S(J.G(J.G(J.G(probe, "moflex"), "nfo"), "title"));          // a SUPER MOFLEX's own info
             return t != "" ? t : Path.GetFileNameWithoutExtension(J.S(J.G(probe, "path")));
         }
-        string CiaShort() { return txtCiaShort.Text.Trim() != "" ? txtCiaShort.Text.Trim() : CiaTitle(); }
-        string CiaLong() { return txtCiaLong.Text.Trim() != "" ? txtCiaLong.Text.Trim() : CiaAutoLong(); }
+        string CiaShort() { return txtCiaShort.Text.Trim() != "" ? txtCiaShort.Text.Trim() : CiaTitle(); }   // (a name is required)
+        string CiaLong() { return ciaLongMine ? txtCiaLong.Text.Trim() : CiaAutoLong(); }                    // (blank = none)
+        void CiaAutoFill()
+        {
+            if (txtCiaShort == null) return;
+            ciaFilling = true;
+            if (!ciaShortMine) txtCiaShort.Text = probe == null ? "" : CiaTitle();
+            if (!ciaLongMine) txtCiaLong.Text = probe == null ? "" : CiaAutoLong();
+            ciaFilling = false;
+        }
         string CiaAutoLong()
         {
             if (cmbKind.SelectedIndex == 1 && (numS.Value > 0 || numE.Value > 0))
@@ -2163,13 +2179,12 @@ namespace MoflexStudio
         void UpdateCiaPreview()
         {
             if (picCiaIcon == null) return;
+            CiaAutoFill();
             Image ic = null, bn = null;
             try { ic = ciaIconFile != "" ? CiaCrop(ciaIconFile, 48, 48) : CiaAutoIcon(CiaPoster(), CiaShort()); } catch { }
             try { bn = ciaBannerFile != "" ? CiaCrop(ciaBannerFile, 200, 120) : CiaAutoBanner(CiaPoster(), CiaShort(), CiaSub()); } catch { }
             var o1 = picCiaIcon.Image; picCiaIcon.Image = ic; if (o1 != null) o1.Dispose();
             var o2 = picCiaBanner.Image; picCiaBanner.Image = bn; if (o2 != null) o2.Dispose();
-            Native.Cue(txtCiaShort, probe == null ? "" : CiaTitle());
-            Native.Cue(txtCiaLong, probe == null ? "" : CiaAutoLong());
             lblCiaId.Text = probe == null ? "" : "Title ID 00040000000" + CiaUniqueId() + "00 (from the names: building it again updates the same app)";
         }
 
@@ -2190,7 +2205,8 @@ namespace MoflexStudio
                 using (var b = CiaAutoPoster(CiaTitle(), CiaSub())) b.Save(poster, ImageFormat.Png);
             }
             return new Dict { { "poster", poster },
-                { "enabled", true }, { "short", txtCiaShort.Text.Trim() }, { "long", txtCiaLong.Text.Trim() }, { "publisher", txtCiaPub.Text.Trim() },
+                { "enabled", true }, { "short", CiaShort() }, { "long", CiaLong() }, { "long_exact", true }, { "short_mine", ciaShortMine }, { "long_mine", ciaLongMine },
+                { "publisher", txtCiaPub.Text.Trim() },
                 { "icon", icon }, { "banner", banner }, { "icon_auto", ciaIconFile == "" }, { "banner_auto", ciaBannerFile == "" },
                 { "unique_id", CiaUniqueId() }, { "product_code", CiaProductCode() }, { "only", chkCiaOnly.Checked && chkCiaOnly.Enabled },
                 { "player", CiaClownsec ? "clownsec" : "nintendo" } };
@@ -2263,7 +2279,7 @@ namespace MoflexStudio
             var txtL = new TextBox { Left = 82, Top = 316, Width = 330 };
             dlg.Controls.Add(new Label { Text = "Publisher", Left = 10, Top = 347, Width = 70 });
             var txtP = new TextBox { Left = 82, Top = 344, Width = 330, Text = txtCiaPub.Text.Trim() != "" ? txtCiaPub.Text.Trim() : "Moflex Studio" };
-            var noteN = new Label { Text = "Grey = automatic (the first film's title; \"N films\" or \"N episodes\"). Type to use your own.", Left = 82, Top = 370, Width = 550, Height = 18, ForeColor = SystemColors.GrayText };
+            var noteN = new Label { Text = "Filled in automatically (the first film's title; \"N films\"). Change them as you like; the long name can be blank.", Left = 82, Top = 370, Width = 550, Height = 18, ForeColor = SystemColors.GrayText };
             dlg.Controls.Add(new Label { Text = "Icon", Left = 10, Top = 396, Width = 70 });
             var picI = new PictureBox { Left = 82, Top = 396, Width = 96, Height = 96, BorderStyle = BorderStyle.FixedSingle, SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.FromArgb(40, 40, 40) };
             var bI = new Button { Text = "Image...", Left = 82, Top = 498, Width = 64 }; var bIA = new Button { Text = "Auto", Left = 150, Top = 498, Width = 64 };
@@ -2279,10 +2295,18 @@ namespace MoflexStudio
             Func<string> name = () => txtN.Text.Trim() != "" ? txtN.Text.Trim() : autoName();
             Func<string> autoLong = () => {
                 if (films.Count == 0) return "";
-                bool eps = films.Count > 0 && films.All(f => System.Text.RegularExpressions.Regex.IsMatch(f.Sub ?? "", @"^S\d\dE\d\d$"));
+                bool eps = films.All(f => f.IsEp);
                 return films.Count + (eps ? " episodes" : " films");
             };
-            Func<string> longName = () => txtL.Text.Trim() != "" ? txtL.Text.Trim() : autoLong();
+            // filled in automatically until the user types in them (a cleared long name stays blank = none)
+            bool nMine = false, lMine = false, nlFill = false;
+            Func<string> longName = () => lMine ? txtL.Text.Trim() : autoLong();
+            Action autoFill = () => {
+                nlFill = true;
+                if (!nMine) txtN.Text = autoName();
+                if (!lMine) txtL.Text = autoLong();
+                nlFill = false;
+            };
             Func<Image> poster = () => films.Select(f => f.Poster).FirstOrDefault(im => im != null);
             Action preview = () => {
                 Image ic = null, bn = null;
@@ -2290,7 +2314,7 @@ namespace MoflexStudio
                 try { bn = bannerFile != "" ? CiaCrop(bannerFile, 200, 120) : CiaAutoBanner(poster(), name(), longName()); } catch { }
                 var o1 = picI.Image; picI.Image = ic; if (o1 != null) o1.Dispose();
                 var o2 = picB.Image; picB.Image = bn; if (o2 != null) o2.Dispose();
-                Native.Cue(txtN, autoName()); Native.Cue(txtL, autoLong());
+                autoFill();
                 Image mi = null; var sel = lv.SelectedIndices.Count > 0 ? films[lv.SelectedIndices[0]] : null;
                 noteMenu.Text = clown()
                     ? "CLOWNSEC Player: the selected film's title and poster in the list (an episode: its own title). Changes go in the CIA's copy; your file isn't changed."
@@ -2347,7 +2371,8 @@ namespace MoflexStudio
                 var t = films[i]; films[i] = films[j]; films[j] = t; refill(); lv.Items[j].Selected = true;
             };
             bUp.Click += delegate { move(-1); }; bDown.Click += delegate { move(1); };
-            foreach (var t in new[] { txtN, txtL }) t.TextChanged += delegate { preview(); };
+            txtN.TextChanged += delegate { if (nlFill) return; nMine = txtN.Text.Trim() != ""; preview(); };
+            txtL.TextChanged += delegate { if (nlFill) return; lMine = true; preview(); };
             Func<string, string> pick = title => {
                 using (var d = new OpenFileDialog { Title = title, Filter = "Images|*.png;*.jpg;*.jpeg;*.bmp;*.gif|All files|*.*" })
                     return d.ShowDialog(dlg) == DialogResult.OK ? d.FileName : null;

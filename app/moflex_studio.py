@@ -2400,8 +2400,10 @@ def cia_names(job, final):
         auto_long = f"S{int(se[0]):02d}E{int(se[1]):02d} {md.get('eptitle') or ''}".strip()
     else:
         auto_long = f"{title} ({md['year']})" if md.get('year') else title
-    return ((_vi9p_text(c.get('short')) or _vi9p_text(title))[:64],
-            (_vi9p_text(c.get('long')) or _vi9p_text(auto_long))[:128])
+    short = (_vi9p_text(c.get('short')) or _vi9p_text(title))[:64]          # (a name is required)
+    if c.get('long_exact') or c.get('movies'):    # the long name exactly as Studio shows it: blank = none
+        return short, _vi9p_text(c.get('long'))[:128]
+    return short, (_vi9p_text(c.get('long')) or _vi9p_text(auto_long))[:128]   # (older jobs: blank = automatic)
 
 def cia_player(job):
     """which player the CIA opens in: 'clownsec' (the CLOWNSEC Player, Studio's default) or 'nintendo'.
