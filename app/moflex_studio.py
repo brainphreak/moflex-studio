@@ -24,7 +24,7 @@ Commands (JSON out, for the GUI):
 Job (every field optional except source):
 {
  "source": "path",
- "source_type": "auto|2d|hsbs|fsbs",       video input: how the picture is laid out
+ "source_type": "auto|2d|hsbs|fsbs|hou|fou",       video input: how the picture is laid out
  "output": "3d|2d",                        video input: what to encode; any input: the 3D flag
  "bitrate": 1400,                          video input
  "audio": {
@@ -178,7 +178,8 @@ newly opened file -- shown in [brackets].
 
 VIDEO
   --3d | --2d             what to encode             [3D for a side-by-side source or with --conv3d, else 2D]
-  --source-type T         auto, 2d, hsbs, fsbs       [auto: detected from the picture and file name]
+  --source-type T         auto, 2d, hsbs, fsbs, hou, fou  [auto: detected from the picture and file name]
+                            (hou/fou: half/full over-under, the top picture is the left eye)
   --bitrate KBPS          video bitrate              [1400, the official 3D setting]
   --encoder E             mobiclip or open           [Settings: mobiclip]
   --version SPEC          another version of the film (repeatable, up to 3)       [none]
@@ -324,7 +325,7 @@ def make_cmd(argv):
     ap.add_argument('source', nargs='?')
     ap.add_argument('--3d', dest='out3d', action='store_true')
     ap.add_argument('--2d', dest='out2d', action='store_true')
-    ap.add_argument('--source-type', default='auto', choices=['auto', '2d', 'hsbs', 'fsbs'])
+    ap.add_argument('--source-type', default='auto', choices=['auto', '2d', 'hsbs', 'fsbs', 'hou', 'fou'])
     ap.add_argument('--conv3d', nargs='?', const='best')
     ap.add_argument('--keep-sbs', action='store_true')
     ap.add_argument('--templates', action='store_true')
@@ -707,6 +708,18 @@ def verify_trailer(path):
 
 # ------------------------------------------------------------------ probe
 SBS_NAME = re.compile(r'sbs|side.?by.?side', re.I)
+OU_NAME = re.compile(r'(?<![a-z])[hf]?(ou|tab)(?![a-z])|over.?under|top.?(and.?)?bottom', re.I)
+
+# a 3D source's two eyes: where each one is in the picture (the top / left one is the left eye) and how
+# much each is squeezed (half SBS: half width; half over-under: half height)
+def eye_crops(layout):
+    if layout in ('hou', 'fou'):
+        return 'crop=iw:ih/2:0:0', 'crop=iw:ih/2:0:ih/2'
+    return 'crop=iw/2:ih:0:0', 'crop=iw/2:ih:iw/2:0'
+
+def eye_stretch(layout):
+    """(width, height) factors that undo a half layout's squeeze"""
+    return {'hsbs': (2, 1), 'hou': (1, 2)}.get(layout, (1, 1))
 
 def parse_name(fn):
     b = re.sub(r'\.[A-Za-z0-9]{2,6}$', '', os.path.basename(fn))
@@ -760,7 +773,12 @@ def probe(path):
             fn, fd = int(m.group(1)), int(m.group(2))
         w, h = int(v['width']), int(v['height'])
         dar = w * sar / max(1, h)
-        det = 'fsbs' if dar >= 2.5 else ('hsbs' if SBS_NAME.search(os.path.basename(path)) else '2d')
+        # over-under only from the file name: a tall picture alone may just be a phone video
+        name = os.path.basename(path)
+        if OU_NAME.search(name) and not SBS_NAME.search(name):
+            det = 'fou' if w / max(1, h) < 1.2 else 'hou'      # (the pictures, not the display shape)
+        else:
+            det = 'fsbs' if dar >= 2.5 else ('hsbs' if SBS_NAME.search(name) else '2d')
         info['video'] = {'index': v['index'], 'codec': v.get('codec_name'), 'width': w, 'height': h,
                          'sar': sar, 'fps_num': fn, 'fps_den': fd, 'fps': fn / fd, 'detected': det,
                          'dur': stream_secs(v), 'matrix': v.get('color_space') or '', 'range': v.get('color_range') or ''}
@@ -787,7 +805,7 @@ def probe(path):
         is3d = nfo.get('is3d')
         if is3d is None:
             low = os.path.basename(path).lower()
-            is3d = '1' if ('(3d)' in low or 'sbs' in low or 'lrf' in low or '_3d' in low) else '0'
+            is3d = '1' if ('(3d)' in low or 'sbs' in low or 'lrf' in low or '_3d' in low or OU_NAME.search(low)) else '0'
         info['meta_from_file'] = nfo_meta(nfo, path)
         info['moflex'] = {'is3d': is3d == '1', 'nfo': nfo, 'lang_main': t['lang_main'],
                           'audio2': t['audio2'], 'audios': t['audios'], 'videos': t['videos'],
@@ -933,17 +951,18 @@ def to_601(vinfo):
     return f'in_color_matrix={m}:out_color_matrix=bt601:in_range={rng}:out_range=tv'
 
 def video_filter(vinfo, layout, out_mode, max_fps):
-    k = 2 if layout == 'hsbs' else 1
-    eye = (f'scale=w=iw*sar*{k}:h=ih:flags=lanczos:{to_601(vinfo)},setsar=1,'
+    kw, kh = eye_stretch(layout)
+    cl, cr = eye_crops(layout)
+    eye = (f'scale=w=iw*sar*{kw}:h=ih*{kh}:flags=lanczos:{to_601(vinfo)},setsar=1,'
            'scale=400:240:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos,'
            'pad=400:240:(ow-iw)/2:(oh-ih)/2:black,setsar=1')
     pre = f"fps={vinfo['fps_num']}/{vinfo['fps_den'] * 2}," if vinfo['fps'] > max_fps + 0.5 else ''
     if out_mode == '3d':
-        return (f'[0:v:0]{pre}split[a][b];[a]crop=iw/2:ih:0:0,{eye}[l];'
-                f'[b]crop=iw/2:ih:iw/2:0,{eye}[r];[l][r]hstack,format=yuv420p[v]')
+        return (f'[0:v:0]{pre}split[a][b];[a]{cl},{eye}[l];'
+                f'[b]{cr},{eye}[r];[l][r]hstack,format=yuv420p[v]')
     if layout == '2d':
         return f'[0:v:0]{pre}{eye},format=yuv420p[v]'
-    return f'[0:v:0]{pre}crop=iw/2:ih:0:0,{eye},format=yuv420p[v]'   # 2D from SBS: left eye
+    return f'[0:v:0]{pre}{cl},{eye},format=yuv420p[v]'   # 2D from 3D: the left eye
 
 def ffmpeg_progress(cmd, duration, stage):
     import threading
@@ -1803,17 +1822,18 @@ def make_open_moflex(job, info, layout, work, src=None, stage='moflex'):
     # transform block, so it does not ring into the bar. (Placing the picture on the 8 grid instead
     # made uneven bars: 2.39:1 got 32 top and 40 bottom.)
     def eye(k):
-        return (f'scale=w=iw*sar*{k}:h=ih:flags=lanczos:{to_601(v)},setsar=1,'
+        return (f'scale=w=iw*sar*{k[0]}:h=ih*{k[1]}:flags=lanczos:{to_601(v)},setsar=1,'
                 'scale=400:240:force_original_aspect_ratio=decrease:force_divisible_by=8:flags=lanczos,'
                 'pad=400:240:(ow-iw)/2:(oh-ih)/2:black,setsar=1,format=yuv420p')
-    k = 2 if layout == 'hsbs' else 1
+    k = eye_stretch(layout)
+    cl, cr = eye_crops(layout)
     if is3d:
         tb = f'settb=expr=1/(2*({num}/{den}))'
-        fc = (f"[0:v:0]{','.join(pre)},split=2[l0][r0];[l0]crop=iw/2:ih:0:0,{eye(k)},{tb},setpts=2*N[l];"
-              f"[r0]crop=iw/2:ih:iw/2:0,{eye(k)},{tb},setpts=2*N+1[r];[l][r]interleave=nb_inputs=2[v]")
+        fc = (f"[0:v:0]{','.join(pre)},split=2[l0][r0];[l0]{cl},{eye(k)},{tb},setpts=2*N[l];"
+              f"[r0]{cr},{eye(k)},{tb},setpts=2*N+1[r];[l][r]interleave=nb_inputs=2[v]")
         lay = ['-r', f'{2 * num}/{den}', '-mo_layout', '0', '-mo_interleave_input_double_rate', '1']
     else:
-        crop = '' if layout == '2d' else 'crop=iw/2:ih:0:0,'
+        crop = '' if layout == '2d' else cl + ','
         fc = f"[0:v:0]{','.join(pre)},{crop}{eye(k)}[v]"
         lay = ['-r', f'{num}/{den}', '-mo_layout', '6']
     out = os.path.join(work, 'open.moflex')
@@ -2549,7 +2569,7 @@ def encode_versions(job, work, is3d, first_stage, total):
         if layout == 'auto':
             layout = vinfo['video']['detected']
         if is3d and layout == '2d':
-            raise RuntimeError(f'video version {n + off} is 2D but the output is 3D (set its layout to HSBS or FSBS)')
+            raise RuntimeError(f'video version {n + off} is 2D but the output is 3D (set its layout to a 3D one: SBS or over-under)')
         vj = dict(job, source=v['source'], output='3d' if is3d else '2d')
         wd = os.path.join(work, f'version{n}'); os.makedirs(wd, exist_ok=True)
         if use_open(job):
@@ -2983,7 +3003,7 @@ def run_job(jobfile):
                 layout = info['video']['detected']
             conv = is3d and layout == '2d' and bool((job.get('conv3d') or {}).get('enabled'))
             if is3d and layout == '2d' and not conv:
-                raise RuntimeError('3D output needs a side-by-side source (set the source type to HSBS or FSBS),'
+                raise RuntimeError('3D output needs a 3D source (set the source type to side-by-side or over-under),'
                                    ' or turn on 2D to 3D (iw3)')
             # default audio: the source's first track (normalised) in-band
             aud = job.setdefault('audio', {})

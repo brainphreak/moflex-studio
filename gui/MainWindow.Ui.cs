@@ -128,7 +128,7 @@ partial class MainWindow
         var bVerUp = U.B("Up", 47); var bVerDn = U.B("Down", 47);
         txtVerLabel = U.T(62); txtVerLabel.MaxLength = 7;
         cmbVerLayout = U.C(92); cmbVerAudio = U.C(134);
-        foreach (var it in new[] { new Item("Auto", "auto"), new Item("2D", "2d"), new Item("Half SBS", "hsbs"), new Item("Full SBS", "fsbs") }) cmbVerLayout.Items.Add(it);
+        foreach (var it in new[] { new Item("Auto", "auto"), new Item("2D", "2d"), new Item("Half SBS", "hsbs"), new Item("Full SBS", "fsbs"), new Item("Half OU", "hou"), new Item("Full OU", "fou") }) cmbVerLayout.Items.Add(it);
         cmbVerLayout.SelectedIndex = 0;
         var bVerUpd = U.B("Update selected", 98); bVerUpd.Padding = new Thickness(0, 3);
         var gv = U.G("*,Auto", "100,Auto,Auto");

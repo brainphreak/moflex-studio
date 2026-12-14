@@ -230,6 +230,8 @@ partial class MainWindow
             cmbLayout.Items.Add(new Item("2D", "2d"));
             cmbLayout.Items.Add(new Item("Half side-by-side (HSBS)", "hsbs"));
             cmbLayout.Items.Add(new Item("Full side-by-side (FSBS)", "fsbs"));
+            cmbLayout.Items.Add(new Item("Half over-under (HOU)", "hou"));
+            cmbLayout.Items.Add(new Item("Full over-under (FOU)", "fou"));
             SelectItem(cmbLayout, J.S(J.G(job, "source_type")));
         }
         else { cmbLayout.Items.Add(new Item("moflex (video is not re-encoded)", "auto")); cmbLayout.SelectedIndex = 0; }
@@ -355,7 +357,7 @@ partial class MainWindow
         UpdateVideoNote(); UpdateAutoName(); UpdateCiaPreview();
     }
 
-    static string LayoutName(string d) => d == "fsbs" ? "full SBS" : d == "hsbs" ? "half SBS" : d == "2d" ? "2D" : d;
+    static string LayoutName(string d) => d == "fsbs" ? "full SBS" : d == "hsbs" ? "half SBS" : d == "hou" ? "half over-under" : d == "fou" ? "full over-under" : d == "2d" ? "2D" : d;
 
     static void SelectItem(ComboBox c, string tag)
     {
@@ -382,7 +384,7 @@ partial class MainWindow
         if (rad3D.On() && lay == "2d" && chkConv3d.On())
             s = "2D → 3D: iw3 makes the full-size picture 3D first (" + Iw3Summary() + "), then it's encoded as 3D. Slow: a top graphics card does " +
                 "about 0.6x real time with Best, so a 2-hour film takes ~3 hours. The file's info records how it was made 3D.";
-        else if (rad3D.On() && lay == "2d") s += "3D output needs a side-by-side source. Set the layout to HSBS or FSBS, tick 2D → 3D (iw3), or choose 2D output.";
+        else if (rad3D.On() && lay == "2d") s += "3D output needs a 3D source. Set the layout to side-by-side or over-under, tick 2D → 3D (iw3), or choose 2D output.";
         else if (rad3D.On()) s += "3D: the left and right halves become the two eyes (" + (EncoderChoice() == "open"
             ? "the open encoder, straight from the source)." : "lossless 800x240 AVI, then the official Mobiclip encoder, 2 passes).");
         else if (lay != "2d") s += "2D from a side-by-side source: only the left eye is used.";
@@ -986,7 +988,7 @@ partial class MainWindow
         {
             string lay = (string)job["source_type"];
             if (lay == "auto") lay = J.S(J.G(J.G(probe, "video"), "detected"));
-            if (lay == "2d" && !chkConv3d.On()) { error = "3D output needs a side-by-side source: set Video > Source layout to HSBS/FSBS, tick 2D → 3D (iw3), or choose 2D."; tabs.SelectedIndex = 0; return null; }
+            if (lay == "2d" && !chkConv3d.On()) { error = "3D output needs a 3D source: set Video > Source layout to side-by-side or over-under, tick 2D → 3D (iw3), or choose 2D."; tabs.SelectedIndex = 0; return null; }
             if (lay == "2d" && chkConv3d.On())
             {
                 if (!J.B(J.G(iw3Status, "installed"))) { error = "2D → 3D needs iw3: Video > Install iw3."; tabs.SelectedIndex = 0; return null; }
