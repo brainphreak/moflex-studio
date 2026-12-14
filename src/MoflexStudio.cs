@@ -130,6 +130,14 @@ namespace MoflexStudio
     // ------------------------------------------------------------------ Windows helpers
     static class Native
     {
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, string l);
+        // grey hint text in an empty TextBox (EM_SETCUEBANNER): what an empty box means, e.g. the automatic name
+        public static void Cue(TextBox t, string text)
+        {
+            if (t == null) return;
+            if (t.IsHandleCreated) SendMessage(t.Handle, 0x1501, (IntPtr)1, text ?? "");
+            else t.HandleCreated += delegate { SendMessage(t.Handle, 0x1501, (IntPtr)1, text ?? ""); };
+        }
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr CreateJobObject(IntPtr a, string name);
         [DllImport("kernel32.dll")] static extern bool SetInformationJobObject(IntPtr job, int cls, ref JOBOBJECT_EXTENDED_LIMIT_INFORMATION info, int len);
         [DllImport("kernel32.dll")] static extern bool AssignProcessToJobObject(IntPtr job, IntPtr proc);
@@ -461,7 +469,7 @@ namespace MoflexStudio
     class MainForm : Form
     {
         static readonly string[] VideoExt = { ".mkv", ".mp4", ".m4v", ".avi", ".mov", ".ts", ".m2ts", ".mts", ".webm", ".wmv", ".mpg", ".mpeg", ".flv", ".moflex" };
-        const string AppVersion = "2.4";
+        const string AppVersion = "2.5";
         // the staff-only update channel: the full bundle, unlinked on clownsec.com (latest.txt = version, md5 of the zip)
         const string UpdateBase = "https://www.clownsec.com/studio/";
         const string PyUrl = "https://www.python.org/ftp/python/3.11.9/python-3.11.9-embed-amd64.zip";
@@ -780,7 +788,7 @@ namespace MoflexStudio
             };
             bNone.Click += delegate { SetArt("none", null); };
             btnArtKeep.Click += async delegate { await ShowOriginalArt(); };
-            foreach (var c in new Control[] { txtTitle, txtEpTitle, txtYear }) c.TextChanged += delegate { UpdateAutoName(); if (tabs.SelectedIndex == TabCia) UpdateCiaPreview(); };
+            foreach (var c in new Control[] { txtTitle, txtEpTitle, txtYear }) c.TextChanged += delegate { UpdateAutoName(); if (tabs.SelectedIndex == TabCia) UpdateCiaPreview(); else { Native.Cue(txtCiaShort, probe == null ? "" : CiaTitle()); Native.Cue(txtCiaLong, probe == null ? "" : CiaAutoLong()); } };
             numS.ValueChanged += delegate { UpdateAutoName(); }; numE.ValueChanged += delegate { UpdateAutoName(); };
 
             // ---- Output
@@ -803,10 +811,10 @@ namespace MoflexStudio
             chkCia = Add(tCia, new CheckBox { Text = "Also build a CIA when the moflex is done (installs to the HOME Menu with FBI)", Left = 10, Top = 10, Width = 572 });
             Note(tCia, "The CIA plays the film in the 3DS's own video player; CLOWNSEC Player can also open it in place. Built by VidInjector9002-CLI (downloaded the first time).", 28, 32, 554, 32);
             chkCiaOnly = Add(tCia, new CheckBox { Text = "CIA only: don't make a new moflex (for a moflex that is already finished)", Left = 10, Top = 66, Width = 572 });
-            L(tCia, "Name", 10, 96, 84); txtCiaShort = Add(tCia, new TextBox { Left = 96, Top = 96, Width = 300 });
-            L(tCia, "Long name", 10, 124, 84); txtCiaLong = Add(tCia, new TextBox { Left = 96, Top = 124, Width = 300 });
+            L(tCia, "HOME name", 10, 96, 84); txtCiaShort = Add(tCia, new TextBox { Left = 96, Top = 96, Width = 300 });
+            L(tCia, "HOME long name", 10, 124, 84); txtCiaLong = Add(tCia, new TextBox { Left = 96, Top = 124, Width = 300 });
             L(tCia, "Publisher", 10, 152, 84); txtCiaPub = Add(tCia, new TextBox { Left = 96, Top = 152, Width = 300, Text = "Moflex Studio" });
-            Note(tCia, "Empty name = the title from Info + poster; empty long name = the title and year (an episode: S01E02 and its title).", 96, 178, 486, 32);
+            Note(tCia, "Grey = automatic: the title from Info + poster (or the file's own info), and the title and year (an episode: S01E02 and its title). Type to use your own.", 96, 178, 486, 32);
             L(tCia, "Icon", 10, 220, 84);
             picCiaIcon = Add(tCia, new PictureBox { Left = 96, Top = 220, Width = 96, Height = 96, BorderStyle = BorderStyle.FixedSingle, SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.FromArgb(40, 40, 40) });
             var bIcon = Add(tCia, new Button { Text = "Image...", Left = 96, Top = 322, Width = 64 });
@@ -817,6 +825,8 @@ namespace MoflexStudio
             var bBannerAuto = Add(tCia, new Button { Text = "Auto", Left = 378, Top = 348, Width = 64 });
             Note(tCia, "Auto = drawn from the poster and title on Info + poster. Your own images are cropped to fill (icon 48x48, banner 200x120).", 10, 374, 572, 18);
             lblCiaId = Note(tCia, "", 10, 394, 572, 18);
+            var bMulti = Add(tCia, new Button { Text = "Several films in one CIA...", Left = 410, Top = 95, Width = 172, Height = 25 });
+            bMulti.Click += async delegate { await MultiCiaDialog(); };
             Func<string, string> pickImg = title => {
                 using (var d = new OpenFileDialog { Title = title, Filter = "Images|*.png;*.jpg;*.jpeg;*.bmp;*.gif|All files|*.*" })
                     return d.ShowDialog() == DialogResult.OK ? d.FileName : null;
@@ -2102,14 +2112,20 @@ namespace MoflexStudio
         }
 
         // ============================================================ CIA (VidInjector9002-CLI builds it; see build_cia)
-        string CiaTitle() { return txtTitle.Text.Trim() != "" ? txtTitle.Text.Trim() : Path.GetFileNameWithoutExtension(J.S(J.G(probe, "path"))); }
-        string CiaShort() { return txtCiaShort.Text.Trim() != "" ? txtCiaShort.Text.Trim() : CiaTitle(); }
-        string CiaLong()
+        string CiaTitle()
         {
-            if (txtCiaLong.Text.Trim() != "") return txtCiaLong.Text.Trim();
+            if (txtTitle.Text.Trim() != "") return txtTitle.Text.Trim();
+            string t = J.S(J.G(J.G(J.G(probe, "moflex"), "nfo"), "title"));          // a SUPER MOFLEX's own info
+            return t != "" ? t : Path.GetFileNameWithoutExtension(J.S(J.G(probe, "path")));
+        }
+        string CiaShort() { return txtCiaShort.Text.Trim() != "" ? txtCiaShort.Text.Trim() : CiaTitle(); }
+        string CiaLong() { return txtCiaLong.Text.Trim() != "" ? txtCiaLong.Text.Trim() : CiaAutoLong(); }
+        string CiaAutoLong()
+        {
             if (cmbKind.SelectedIndex == 1 && (numS.Value > 0 || numE.Value > 0))
                 return string.Format("S{0:00}E{1:00} {2}", numS.Value, numE.Value, txtEpTitle.Text.Trim()).Trim();
-            return txtYear.Text.Trim() != "" ? CiaTitle() + " (" + txtYear.Text.Trim() + ")" : CiaTitle();
+            string y = txtYear.Text.Trim() != "" || txtTitle.Text.Trim() != "" ? txtYear.Text.Trim() : J.S(J.G(J.G(J.G(probe, "moflex"), "nfo"), "year"));
+            return y != "" ? CiaTitle() + " (" + y + ")" : CiaTitle();
         }
         // the app's unique ID (C0000-EFFFF, the range VidInjector keeps clear of other titles) and product code,
         // from the names: building the same film again installs over its old CIA instead of beside it
@@ -2141,6 +2157,8 @@ namespace MoflexStudio
             try { bn = ciaBannerFile != "" ? CiaCrop(ciaBannerFile, 200, 120) : CiaAutoBanner(CiaPoster(), CiaShort(), CiaSub()); } catch { }
             var o1 = picCiaIcon.Image; picCiaIcon.Image = ic; if (o1 != null) o1.Dispose();
             var o2 = picCiaBanner.Image; picCiaBanner.Image = bn; if (o2 != null) o2.Dispose();
+            Native.Cue(txtCiaShort, probe == null ? "" : CiaTitle());
+            Native.Cue(txtCiaLong, probe == null ? "" : CiaAutoLong());
             lblCiaId.Text = probe == null ? "" : "Title ID 00040000000" + CiaUniqueId() + "00 (from the names: building it again updates the same app)";
         }
 
@@ -2158,6 +2176,183 @@ namespace MoflexStudio
                 { "enabled", true }, { "short", txtCiaShort.Text.Trim() }, { "long", txtCiaLong.Text.Trim() }, { "publisher", txtCiaPub.Text.Trim() },
                 { "icon", icon }, { "banner", banner }, { "icon_auto", ciaIconFile == "" }, { "banner_auto", ciaBannerFile == "" },
                 { "unique_id", CiaUniqueId() }, { "product_code", CiaProductCode() }, { "only", chkCiaOnly.Checked && chkCiaOnly.Enabled } };
+        }
+
+        // ---- several films in one CIA (VidInjector's multi mode: a menu of up to 27 films, each with its picture)
+        class CiaFilm { public string Path, Title, Name, Sub; public Image Poster; public Dict Probe; }
+
+        async Task<CiaFilm> CiaFilmFrom(string path)
+        {
+            var pr = J.D(await Backend.Call("probe", path));
+            var mf = J.G(pr, "moflex"); var nfo = J.G(mf, "nfo");
+            var f = new CiaFilm { Path = path, Probe = pr };
+            string t = J.S(J.G(nfo, "title")), y = J.S(J.G(nfo, "year")), se = J.S(J.G(nfo, "season")), ep = J.S(J.G(nfo, "episode")), et = J.S(J.G(nfo, "eptitle"));
+            int si, ei;
+            if (t == "") t = System.IO.Path.GetFileNameWithoutExtension(path);
+            f.Name = t;
+            if (int.TryParse(se, out si) && int.TryParse(ep, out ei)) { f.Sub = string.Format("S{0:00}E{1:00}", si, ei); f.Title = (f.Sub + " " + et).Trim(); }
+            else { f.Sub = y; f.Title = y != "" ? t + " (" + y + ")" : t; }
+            if (J.B(J.G(mf, "art")))
+            {
+                string png = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "moflex_studio_art_" + Guid.NewGuid().ToString("N") + ".png");
+                try
+                {
+                    await Backend.Call("export-art", path, png);
+                    using (var fs = File.OpenRead(png)) using (var im = Image.FromStream(fs)) f.Poster = new Bitmap(im);
+                }
+                catch { }
+                try { File.Delete(png); } catch { }
+            }
+            return f;
+        }
+
+        async Task MultiCiaDialog()
+        {
+            var films = new List<CiaFilm>();
+            string iconFile = "", bannerFile = "";
+            var dlg = new Form { Text = "Several films in one CIA", Width = 660, Height = 610, FormBorderStyle = FormBorderStyle.FixedDialog,
+                                 MaximizeBox = false, MinimizeBox = false, StartPosition = FormStartPosition.CenterParent, Font = Font };
+            var lv = new ListView { Left = 10, Top = 10, Width = 520, Height = 200, View = View.Details, FullRowSelect = true, HideSelection = false, MultiSelect = false };
+            lv.Columns.Add("#", 32); lv.Columns.Add("Title in the menu", 260); lv.Columns.Add("File", 220);
+            var bAdd = new Button { Text = "Add films...", Left = 540, Top = 10, Width = 96 };
+            var bRem = new Button { Text = "Remove", Left = 540, Top = 40, Width = 96 };
+            var bUp = new Button { Text = "Up", Left = 540, Top = 70, Width = 96 };
+            var bDown = new Button { Text = "Down", Left = 540, Top = 100, Width = 96 };
+            var lblCount = new Label { Left = 540, Top = 134, Width = 100, Height = 70, ForeColor = SystemColors.GrayText };
+            dlg.Controls.Add(new Label { Text = "Title", Left = 10, Top = 223, Width = 70 });
+            var txtT = new TextBox { Left = 82, Top = 220, Width = 330, Enabled = false };
+            var picMenu = new PictureBox { Left = 430, Top = 220, Width = 202, Height = 122, BorderStyle = BorderStyle.FixedSingle, SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.FromArgb(40, 40, 40) };
+            var noteMenu = new Label { Text = "The selected film's picture in the CIA's menu (from its poster).", Left = 82, Top = 246, Width = 330, Height = 32, ForeColor = SystemColors.GrayText };
+            dlg.Controls.Add(new Label { Text = "HOME name", Left = 10, Top = 291, Width = 70 });
+            var txtN = new TextBox { Left = 82, Top = 288, Width = 330 };
+            dlg.Controls.Add(new Label { Text = "HOME long", Left = 10, Top = 319, Width = 70 });
+            var txtL = new TextBox { Left = 82, Top = 316, Width = 330 };
+            dlg.Controls.Add(new Label { Text = "Publisher", Left = 10, Top = 347, Width = 70 });
+            var txtP = new TextBox { Left = 82, Top = 344, Width = 330, Text = txtCiaPub.Text.Trim() != "" ? txtCiaPub.Text.Trim() : "Moflex Studio" };
+            var noteN = new Label { Text = "Grey = automatic (the first film's title; \"N films\" or \"N episodes\"). Type to use your own.", Left = 82, Top = 370, Width = 550, Height = 18, ForeColor = SystemColors.GrayText };
+            dlg.Controls.Add(new Label { Text = "Icon", Left = 10, Top = 396, Width = 70 });
+            var picI = new PictureBox { Left = 82, Top = 396, Width = 96, Height = 96, BorderStyle = BorderStyle.FixedSingle, SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.FromArgb(40, 40, 40) };
+            var bI = new Button { Text = "Image...", Left = 82, Top = 498, Width = 64 }; var bIA = new Button { Text = "Auto", Left = 150, Top = 498, Width = 64 };
+            dlg.Controls.Add(new Label { Text = "Banner", Left = 240, Top = 396, Width = 56 });
+            var picB = new PictureBox { Left = 300, Top = 396, Width = 202, Height = 122, BorderStyle = BorderStyle.FixedSingle, SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.FromArgb(40, 40, 40) };
+            var bB = new Button { Text = "Image...", Left = 300, Top = 524, Width = 64 }; var bBA = new Button { Text = "Auto", Left = 368, Top = 524, Width = 64 };
+            var bOk = new Button { Text = "Add to queue", Left = 520, Top = 494, Width = 116, Height = 28 };
+            var bCancel = new Button { Text = "Cancel", Left = 520, Top = 528, Width = 116, Height = 28, DialogResult = DialogResult.Cancel };
+            dlg.Controls.AddRange(new Control[] { lv, bAdd, bRem, bUp, bDown, lblCount, txtT, picMenu, noteMenu, txtN, txtL, txtP, noteN, picI, bI, bIA, picB, bB, bBA, bOk, bCancel });
+            dlg.CancelButton = bCancel;
+
+            Func<string> autoName = () => films.Count > 0 ? films[0].Name : "";
+            Func<string> name = () => txtN.Text.Trim() != "" ? txtN.Text.Trim() : autoName();
+            Func<string> autoLong = () => {
+                if (films.Count == 0) return "";
+                bool eps = films.Count > 0 && films.All(f => System.Text.RegularExpressions.Regex.IsMatch(f.Sub ?? "", @"^S\d\dE\d\d$"));
+                return films.Count + (eps ? " episodes" : " films");
+            };
+            Func<string> longName = () => txtL.Text.Trim() != "" ? txtL.Text.Trim() : autoLong();
+            Func<Image> poster = () => films.Select(f => f.Poster).FirstOrDefault(im => im != null);
+            Action preview = () => {
+                Image ic = null, bn = null;
+                try { ic = iconFile != "" ? CiaCrop(iconFile, 48, 48) : CiaAutoIcon(poster(), name()); } catch { }
+                try { bn = bannerFile != "" ? CiaCrop(bannerFile, 200, 120) : CiaAutoBanner(poster(), name(), longName()); } catch { }
+                var o1 = picI.Image; picI.Image = ic; if (o1 != null) o1.Dispose();
+                var o2 = picB.Image; picB.Image = bn; if (o2 != null) o2.Dispose();
+                Native.Cue(txtN, autoName()); Native.Cue(txtL, autoLong());
+                Image mi = null; var sel = lv.SelectedIndices.Count > 0 ? films[lv.SelectedIndices[0]] : null;
+                if (sel != null) try { mi = CiaAutoBanner(sel.Poster, sel.Name, sel.Title.StartsWith(sel.Name) ? sel.Sub : sel.Title); } catch { }
+                var o3 = picMenu.Image; picMenu.Image = mi; if (o3 != null) o3.Dispose();
+                long total = films.Sum(f => File.Exists(f.Path) ? new FileInfo(f.Path).Length : 0);
+                lblCount.Text = films.Count + " of 27 films\n" + (total / 1048576.0 / 1024).ToString("0.00", J.CI) + " GB of 4 GB";
+                lblCount.ForeColor = films.Count > 27 || total >= 4L * 1024 * 1024 * 1024 ? Color.Firebrick : SystemColors.GrayText;
+            };
+            bool filling = false;
+            Action refill = () => {
+                int keep = lv.SelectedIndices.Count > 0 ? lv.SelectedIndices[0] : -1;
+                filling = true; lv.BeginUpdate(); lv.Items.Clear();
+                for (int i = 0; i < films.Count; i++) lv.Items.Add(new ListViewItem(new[] { (i + 1).ToString(), films[i].Title, System.IO.Path.GetFileName(films[i].Path) }));
+                lv.EndUpdate(); filling = false;
+                if (keep >= films.Count) keep = films.Count - 1;
+                if (keep >= 0) lv.Items[keep].Selected = true;
+                preview();
+            };
+            lv.SelectedIndexChanged += delegate {
+                if (filling) return;
+                var i = lv.SelectedIndices.Count > 0 ? lv.SelectedIndices[0] : -1;
+                txtT.Enabled = i >= 0; filling = true; txtT.Text = i >= 0 ? films[i].Title : ""; filling = false; preview();
+            };
+            txtT.TextChanged += delegate {
+                if (filling || lv.SelectedIndices.Count == 0) return;
+                int i = lv.SelectedIndices[0]; films[i].Title = txtT.Text; lv.Items[i].SubItems[1].Text = txtT.Text; preview();
+            };
+            bAdd.Click += async delegate {
+                using (var d = new OpenFileDialog { Title = "Moflex files (in menu order)", Multiselect = true, Filter = "Moflex|*.moflex|All files|*.*" })
+                {
+                    if (d.ShowDialog(dlg) != DialogResult.OK) return;
+                    bAdd.Enabled = false; dlg.Cursor = Cursors.WaitCursor;
+                    foreach (var fn in d.FileNames.OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
+                    {
+                        try { films.Add(await CiaFilmFrom(fn)); refill(); }
+                        catch (Exception ex) { MessageBox.Show(dlg, System.IO.Path.GetFileName(fn) + ": " + ex.Message, "Several films in one CIA"); }
+                    }
+                    bAdd.Enabled = true; dlg.Cursor = Cursors.Default;
+                    if (lv.SelectedIndices.Count == 0 && films.Count > 0) lv.Items[0].Selected = true;
+                }
+            };
+            bRem.Click += delegate { if (lv.SelectedIndices.Count == 0) return; films.RemoveAt(lv.SelectedIndices[0]); refill(); };
+            Action<int> move = dir => {
+                if (lv.SelectedIndices.Count == 0) return; int i = lv.SelectedIndices[0], j = i + dir;
+                if (j < 0 || j >= films.Count) return;
+                var t = films[i]; films[i] = films[j]; films[j] = t; refill(); lv.Items[j].Selected = true;
+            };
+            bUp.Click += delegate { move(-1); }; bDown.Click += delegate { move(1); };
+            foreach (var t in new[] { txtN, txtL }) t.TextChanged += delegate { preview(); };
+            Func<string, string> pick = title => {
+                using (var d = new OpenFileDialog { Title = title, Filter = "Images|*.png;*.jpg;*.jpeg;*.bmp;*.gif|All files|*.*" })
+                    return d.ShowDialog(dlg) == DialogResult.OK ? d.FileName : null;
+            };
+            bI.Click += delegate { var f = pick("CIA icon (square, shown at 48x48)"); if (f != null) { iconFile = f; preview(); } };
+            bB.Click += delegate { var f = pick("CIA banner (shown at 200x120)"); if (f != null) { bannerFile = f; preview(); } };
+            bIA.Click += delegate { iconFile = ""; preview(); }; bBA.Click += delegate { bannerFile = ""; preview(); };
+            bOk.Click += delegate {
+                long total = films.Sum(f => File.Exists(f.Path) ? new FileInfo(f.Path).Length : 0);
+                string err = films.Count < 2 ? "Add at least two films (one film: use the CIA tab's checkbox)."
+                           : films.Count > 27 ? "A CIA holds at most 27 films."
+                           : total >= 4L * 1024 * 1024 * 1024 ? "The films come to 4 GB or more: a CIA must stay under 4 GB (the 3DS SD card is FAT32). Split them into two CIAs."
+                           : films.Any(f => !File.Exists(f.Path)) ? "A film's file is gone." : null;
+                if (err != null) { MessageBox.Show(dlg, err, "Several films in one CIA"); return; }
+                try
+                {
+                    string dir = System.IO.Path.Combine(appDir, "cia_art"); Directory.CreateDirectory(dir);
+                    string id = Guid.NewGuid().ToString("N").Substring(0, 12);
+                    string icon = iconFile, banner = bannerFile;
+                    if (icon == "") { icon = System.IO.Path.Combine(dir, id + "_icon.png"); using (var b = CiaAutoIcon(poster(), name())) b.Save(icon, ImageFormat.Png); }
+                    if (banner == "") { banner = System.IO.Path.Combine(dir, id + "_banner.png"); using (var b = CiaAutoBanner(poster(), name(), longName())) b.Save(banner, ImageFormat.Png); }
+                    var movies = new List<object>();
+                    for (int i = 0; i < films.Count; i++)
+                    {
+                        var f = films[i]; string mb = System.IO.Path.Combine(dir, id + "_film" + i + ".png");
+                        using (var b = CiaAutoBanner(f.Poster, f.Name, f.Title.StartsWith(f.Name) ? f.Sub : f.Title)) b.Save(mb, ImageFormat.Png);
+                        movies.Add(new Dict { { "path", f.Path }, { "title", f.Title.Trim() != "" ? f.Title.Trim() : f.Name }, { "banner", mb } });
+                    }
+                    string key = name() + "|" + longName() + "|" + string.Join("|", films.Select(f => f.Title));
+                    uint h = CiaHash("multi|" + key);
+                    const string a = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; uint h2 = CiaHash("pc|" + key);
+                    var pc = new StringBuilder("M"); for (int k = 0; k < 3; k++) { pc.Append(a[(int)(h2 % 32)]); h2 /= 32; }
+                    var job = new Dict {
+                        { "source", films[0].Path }, { "super", true }, { "metadata", null }, { "art", "keep" },
+                        { "output_dir", txtOutDir.Text.Trim() }, { "output_name", "" }, { "overwrite", false },
+                        { "cia", new Dict { { "enabled", true }, { "only", true }, { "name", name() }, { "short", name() }, { "long", longName() },
+                            { "publisher", txtP.Text.Trim() }, { "icon", icon }, { "banner", banner }, { "icon_auto", iconFile == "" }, { "banner_auto", bannerFile == "" },
+                            { "unique_id", (0xC0000 + h % 0x30000).ToString("X5") }, { "product_code", pc.ToString() }, { "movies", movies.ToArray() } } } };
+                    AddQueueItem(new QItem { Job = job, Probe = films[0].Probe });
+                    SetStatus("Added a CIA with " + films.Count + " films to the queue.");
+                    dlg.DialogResult = DialogResult.OK;
+                }
+                catch (Exception ex) { MessageBox.Show(dlg, ex.Message, "Several films in one CIA"); }
+            };
+            preview();
+            dlg.ShowDialog(this);
+            foreach (var f in films) if (f.Poster != null) f.Poster.Dispose();
+            await Task.FromResult(0);
         }
 
         static Bitmap CiaCrop(string file, int w, int h)
@@ -2475,6 +2670,8 @@ namespace MoflexStudio
         // ============================================================ queue
         static string QName(QItem q)
         {
+            var films = J.A(J.G(J.G(q.Job, "cia"), "movies"));
+            if (films.Length > 0) return "CIA: " + J.S(J.G(J.G(q.Job, "cia"), "name")) + "  (" + films.Length + " films)";
             var md = J.G(q.Job, "metadata");
             string t = J.S(J.G(md, "title"));
             var se = J.A(J.G(md, "season_episode"));
@@ -2503,6 +2700,7 @@ namespace MoflexStudio
             var q = SelectedQ(); if (q == null) return;
             if (q == running) { SetStatus("That item is running; stop the queue to edit it."); return; }
             if (!File.Exists(J.S(J.G(q.Job, "source")))) { SetStatus("The source file is gone."); return; }
+            if (J.A(J.G(J.G(q.Job, "cia"), "movies")).Length > 0) { SetStatus("A several-films CIA can't be edited: remove it and make it again."); return; }
             SetStatus("Loading queue item...");
             await LoadIntoEditor(q.Probe, J.Clone(q.Job));
             editing = q;

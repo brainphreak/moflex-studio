@@ -198,8 +198,9 @@ Builds an installable **CIA** from the finished moflex, so the film shows up on 
 
 - **Also build a CIA when the moflex is done:** off by default. The `.cia` is saved next to the moflex, with the same name.
 - **CIA only:** for a moflex that is already finished. Studio doesn't make a new moflex; it just packs the one you opened. The `.cia` goes next to it, or into the Output tab's folder if one is set.
-- **Name / Long name / Publisher:** the names shown on the HOME Menu. Leave Name and Long name empty to use the title and year from *Info + poster* (an episode: `S01E02` and its title), or the file's own info.
+- **HOME name / HOME long name / Publisher:** the app's names on the HOME Menu (under the icon, and in the top screen's info). The grey text shows the automatic name. Leave Name and Long name empty to use the title and year from *Info + poster* (an episode: `S01E02` and its title), or the file's own info.
 - **Icon and banner:** the previews show exactly what goes into the CIA. **Auto** draws them for you: the poster and title when there is a poster, or a coloured tile with the title (and its initials on the icon) when there isn't. **Image...** uses your own picture instead, cropped to fill (icon 48x48, banner 200x120).
+- **Several films in one CIA...:** one CIA with a menu of up to 27 films or episodes (Nintendo's multi-video app). Add the moflex files, put them in order and edit each one's menu title (from the file's info). Each film gets a menu picture made from its poster; the CIA's icon and banner come from the first poster. The films must come to under 4 GB in all (the SD card is FAT32). It's added to the queue like any job.
 - **Title ID:** worked out from the names, so building the same film again installs over the old CIA instead of beside it.
 - **What goes in:** the video with its main audio track. A SUPER MOFLEX's extras (other audio tracks, subtitles, versions, info) stay in the `.moflex`, because Nintendo's video player stops about 2 seconds before the end of a file that has them. A CIA built around CLOWNSEC Player, which keeps everything, is planned.
 

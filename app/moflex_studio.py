@@ -2429,17 +2429,41 @@ def build_cia(job, final, work, outdir=None):
 
     # Nintendo's video player stalls ~2 s before the end of a moflex that has a SUPER MOFLEX trailer
     # (tested 2026-12-13: same file with the trailer cut off plays to the end), so the CIA gets the video alone
-    movie = os.path.abspath(final)
-    if read_trailer(final)['base'] < os.path.getsize(final):
-        log('packing the video without the SUPER MOFLEX trailer (Nintendo\'s player stops near the end with it)', 'cia')
-        movie = blocks_only(final, os.path.join(d, 'movie.moflex'))
+    # one film, or several in one CIA (VidInjector's multi mode: a menu of up to 27, each with its picture)
+    rows = c.get('movies') or [{'path': final, 'title': long_, 'banner': c['banner']}]
+    if len(rows) > 27:
+        raise RuntimeError(f'{len(rows)} films: a CIA holds at most 27')
+    total = 0
+    for n, m in enumerate(rows):
+        src = os.path.abspath(m['path'])
+        if not os.path.exists(src):
+            raise RuntimeError(f'film {n + 1} is gone: {src}')
+        if not m.get('banner') or not os.path.exists(m['banner']):
+            m['banner'] = c['banner']
+        if read_trailer(src)['base'] < os.path.getsize(src):
+            log(f'film {n + 1}: packing the video without the SUPER MOFLEX trailer'
+                " (Nintendo's player stops near the end with it)", 'cia')
+            src = blocks_only(src, os.path.join(d, f'movie{n}.moflex'))
+        m['_movie'] = src
+        total += os.path.getsize(src)
+        if total >= FAT32_MAX:
+            raise RuntimeError(f'the films come to {total / 1024 ** 3:.1f} GB by film {n + 1}: a CIA must stay under 4 GB'
+                               ' (the 3DS SD card is FAT32) -- split them into two CIAs')
+        emit('progress', stage='cia', pct=round(5 + 25 * (n + 1) / len(rows), 1), note=f'film {n + 1} of {len(rows)}')
+    movie = rows[0]['_movie']
     cli('-new', vi9p)
+    for _ in rows[1:]:
+        cli('-add_row', vi9p, vi9p)
     with open(vi9p, encoding='utf-8') as f:
         text = f.read()
     vals = {'STR:BANNER': c['banner'], 'STR:ICON': c['icon'], 'INT:ICONBORDER': int(c.get('icon_border') or 0),
             'STR:SNAME': short, 'STR:LNAME': long_,
             'STR:PUBLISHER': _vi9p_text(c.get('publisher') or 'Moflex Studio')[:64],
-            'STR:PTITLE(0)': long_, 'STR:MOFLEX(0)': movie, 'STR:MBANNER(0)': c['banner']}
+            'INT:MULTI': 1 if len(rows) > 1 else 0}
+    for n, m in enumerate(rows):
+        vals[f'STR:PTITLE({n})'] = (_vi9p_text(m.get('title')) or os.path.splitext(os.path.basename(m['path']))[0])[:128]
+        vals[f'STR:MOFLEX({n})'] = m['_movie']
+        vals[f'STR:MBANNER({n})'] = m['banner']
     for k, v in vals.items():
         pat = re.compile('^' + re.escape(k) + '=\x1f[^\x1f]*\x1f', re.M)
         if not pat.search(text):
@@ -2452,10 +2476,10 @@ def build_cia(job, final, work, outdir=None):
     if not re.fullmatch(r'[0-9A-F]{5}', uid) or not 0xC0000 <= int(uid, 16) <= 0xEFFFF:
         raise RuntimeError(f'CIA unique ID {uid} is outside C0000-EFFFF')
     code = re.sub(r'[^0-9A-Z]', '', str(c.get('product_code') or 'MFLX').upper())[:4].ljust(4, '0')
-    out = os.path.join(outdir or os.path.dirname(os.path.abspath(final)),
-                       os.path.splitext(os.path.basename(final))[0] + '.cia')
+    stem = fat_clean(c['name']) if c.get('name') else os.path.splitext(os.path.basename(final))[0]
+    out = os.path.join(outdir or os.path.dirname(os.path.abspath(final)), stem + '.cia')
     cli('-build_cia', vi9p, uid, 'moflex', code, out + '.part')
-    if not os.path.exists(out + '.part') or os.path.getsize(out + '.part') < os.path.getsize(movie):
+    if not os.path.exists(out + '.part') or os.path.getsize(out + '.part') < total:
         raise RuntimeError('VidInjector did not write the CIA')
     check_fat32(os.path.getsize(out + '.part'), 'The CIA')
     os.replace(out + '.part', out)
