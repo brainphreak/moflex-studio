@@ -66,6 +66,7 @@ import uuid
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 IS_WIN = os.name == 'nt'
+IS_MAC = sys.platform == 'darwin'
 NO_WINDOW = 0x08000000 if IS_WIN else 0
 IMAGE_SUBS = {'hdmv_pgs_subtitle', 'dvd_subtitle', 'dvdsub', 'dvb_subtitle', 'xsub', 'pgssub'}
 MAX_SUBS = 16
@@ -87,6 +88,8 @@ def load_settings():
         'tmdb_token': '',
         'max_fps': 30,
         'iw3_dir': '',                  # iw3 (nunif's Windows package); '' = look in the usual places
+        'wine': '',                     # Mac/Linux: the wine that runs the Mobiclip encoder ('' = Studio's own on a
+                                        # Mac, downloaded the first time; the system's on Linux)
     }
     p = os.path.join(HERE, 'settings.json')
     if os.path.exists(p):
@@ -754,7 +757,7 @@ def probe(path):
         det = 'fsbs' if dar >= 2.5 else ('hsbs' if SBS_NAME.search(os.path.basename(path)) else '2d')
         info['video'] = {'index': v['index'], 'codec': v.get('codec_name'), 'width': w, 'height': h,
                          'sar': sar, 'fps_num': fn, 'fps_den': fd, 'fps': fn / fd, 'detected': det,
-                         'dur': stream_secs(v)}
+                         'dur': stream_secs(v), 'matrix': v.get('color_space') or '', 'range': v.get('color_range') or ''}
     for s in st:
         t = s.get('tags', {})
         if s['codec_type'] == 'audio':
@@ -909,9 +912,23 @@ def tmdb_details(kind, tid, se=None):
             'poster_url': f"https://image.tmdb.org/t/p/w500{d['poster_path']}" if d.get('poster_path') else ''}
 
 # ------------------------------------------------------------------ stage 1: lossless AVI
+# The 3DS decodes BT.601 (the player's Y2R: ITU-R BT.601, TV range). An HD source is BT.709: its YUV
+# copied across unconverted came out with greens too strong and reds/magentas too weak (up to 33/255 on
+# colour bars). So the first scale converts from the source's matrix -- its tag, else what its size
+# implies (HD = 709) -- to BT.601 TV range.
+SWS_MATRIX = {'bt709': 'bt709', 'smpte170m': 'bt601', 'bt470bg': 'bt601', 'bt2020nc': 'bt2020', 'bt2020c': 'bt2020',
+              'fcc': 'fcc', 'smpte240m': 'smpte240m'}
+
+def to_601(vinfo):
+    """scale options that convert the source's colours to the 3DS's BT.601 TV range"""
+    vinfo = vinfo or {}
+    m = SWS_MATRIX.get(str(vinfo.get('matrix') or '').lower()) or ('bt709' if (vinfo.get('height') or 0) >= 600 else 'bt601')
+    rng = 'pc' if str(vinfo.get('range') or '').lower() in ('pc', 'jpeg', 'full') else 'tv'
+    return f'in_color_matrix={m}:out_color_matrix=bt601:in_range={rng}:out_range=tv'
+
 def video_filter(vinfo, layout, out_mode, max_fps):
     k = 2 if layout == 'hsbs' else 1
-    eye = (f'scale=w=iw*sar*{k}:h=ih:flags=lanczos,setsar=1,'
+    eye = (f'scale=w=iw*sar*{k}:h=ih:flags=lanczos:{to_601(vinfo)},setsar=1,'
            'scale=400:240:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos,'
            'pad=400:240:(ow-iw)/2:(oh-ih)/2:black,setsar=1')
     pre = f"fps={vinfo['fps_num']}/{vinfo['fps_den'] * 2}," if vinfo['fps'] > max_fps + 0.5 else ''
@@ -1528,30 +1545,120 @@ def iw3_convert(job, info, out):
     return iw3_label(c)
 
 # ------------------------------------------------------------------ stage 2: Mobiclip encoder
+# Nintendo's MobiclipMulticoreEncoder is a Windows program. On a Mac or Linux it runs under Wine, with the
+# same RunAsDate date trick: tested 2026-12-13 on an Apple Silicon Mac (Gcenx's Wine Staging 11.23 under
+# Rosetta), the output is byte-identical to Windows' and as fast. Studio keeps its own Wine prefix.
+
+def data_dir():
+    """where Studio keeps big things that aren't part of the app (Wine and its prefix)"""
+    if IS_WIN:
+        d = os.path.join(os.environ.get('LOCALAPPDATA') or os.path.expanduser('~'), 'Moflex Studio')
+    elif IS_MAC:
+        d = os.path.expanduser('~/Library/Application Support/Moflex Studio')
+    else:
+        d = os.path.join(os.environ.get('XDG_DATA_HOME') or os.path.expanduser('~/.local/share'), 'moflex-studio')
+    os.makedirs(d, exist_ok=True)
+    return d
+
+WINE_VER = '11.23'
+WINE_URL = (f'https://github.com/Gcenx/macOS_Wine_builds/releases/download/{WINE_VER}/'
+            f'wine-staging-{WINE_VER}-macos-x64.tar.xz')
+
+def wine():
+    """the wine binary: the setting, else (Mac) Studio's own Wine Staging, downloaded once, else the system's"""
+    p = S.get('wine') or ''
+    if p and os.path.isfile(p):
+        return p
+    if IS_MAC:
+        root = os.path.join(data_dir(), 'wine', WINE_VER)
+        b = os.path.join(root, 'Wine Staging.app', 'Contents', 'Resources', 'wine', 'bin', 'wine')
+        if not os.path.isfile(b):
+            import tarfile
+            os.makedirs(os.path.dirname(root), exist_ok=True)
+            tx = root + '.tar.xz'
+            log(f'downloading Wine Staging {WINE_VER} for the Mobiclip encoder (first time only, ~230 MB)', 'moflex')
+            _fetch(WINE_URL, tx, f'Wine {WINE_VER}', stage='moflex')
+            part = root + '.part'
+            shutil.rmtree(part, ignore_errors=True)
+            with tarfile.open(tx) as tf:
+                tf.extractall(part, filter='tar')         # (keeps the programs runnable, refuses paths outside)
+            shutil.rmtree(root, ignore_errors=True)
+            os.replace(part, root)
+            os.remove(tx)
+            if not os.path.isfile(b):
+                raise RuntimeError('the Wine download did not have wine in it')
+        return b
+    w = shutil.which('wine') or shutil.which('wine64')
+    if not w:
+        raise RuntimeError('the Mobiclip encoder needs Wine on Linux: install it (for example: sudo apt install wine), '
+                           'or choose the open encoder in Settings')
+    return w
+
+def wine_env():
+    return dict(os.environ, WINEPREFIX=os.path.join(data_dir(), 'wine-prefix'), WINEDEBUG='-all')
+
+def wine_tool(name):
+    """wineserver etc.: beside the wine binary, else on the PATH"""
+    w = os.path.join(os.path.dirname(wine()), name)
+    return w if os.path.isfile(w) else (shutil.which(name) or name)
+
+def winpath(p):
+    """a Mac/Linux path as Wine sees it (Z: is the whole file system)"""
+    return 'Z:' + os.path.abspath(p).replace('/', '\\')
+
+def mobiclip_data():
+    """the encoder's licence/temp folder: %APPDATA%\\Mobiclip\\Mobiclip Encoding Tool (in Wine's prefix off Windows)"""
+    if IS_WIN:
+        return os.path.join(os.environ['APPDATA'], 'Mobiclip', 'Mobiclip Encoding Tool')
+    env = wine_env()
+    pre = env['WINEPREFIX']
+    if not os.path.isdir(os.path.join(pre, 'drive_c', 'users')):
+        log('setting up Wine for the Mobiclip encoder (first time only)', 'moflex')
+        subprocess.run([wine(), 'wineboot', '-i'], env=env, capture_output=True)
+    users = os.path.join(pre, 'drive_c', 'users')
+    import getpass
+    u = getpass.getuser()
+    if not os.path.isdir(os.path.join(users, u)):
+        u = next((x for x in os.listdir(users) if x.lower() not in ('public', 'crossover')), u)
+    return os.path.join(users, u, 'AppData', 'Roaming', 'Mobiclip', 'Mobiclip Encoding Tool')
+
+def encoder_proc():
+    """(running, cpu seconds) of MobiclipMulticoreEncoder"""
+    if IS_WIN:
+        r = run_quiet(['tasklist', '/FI', 'IMAGENAME eq MobiclipMulticoreEncoder.exe', '/FO', 'CSV', '/NH'])
+        return 'MobiclipMulticoreEncoder' in r.stdout, None
+    r = run_quiet(['ps', '-axo', 'time=,command='])
+    cpu = None
+    for line in r.stdout.splitlines():
+        if 'MobiclipMulticoreEncoder' in line and 'RunAsDate' not in line:
+            t = line.split(None, 1)[0]                     # [[dd-]hh:]mm:ss[.cc]
+            d, _, t = t.rpartition('-')
+            secs = 0.0
+            for part in t.split(':'):
+                secs = secs * 60 + float(part)
+            cpu = (cpu or 0) + secs + (int(d) * 86400 if d else 0)
+    return cpu is not None, cpu
+
 def encoder_running():
-    if not IS_WIN:
-        return False
-    r = run_quiet(['tasklist', '/FI', 'IMAGENAME eq MobiclipMulticoreEncoder.exe', '/FO', 'CSV', '/NH'])
-    return 'MobiclipMulticoreEncoder' in r.stdout
+    return encoder_proc()[0]
 
 def make_moflex(job, avi, work):
-    if not IS_WIN:
-        raise RuntimeError('the Mobiclip encoder only runs on Windows')
     exe = os.path.join(S['encoder_dir'], 'MobiclipMulticoreEncoder.exe')
     if not os.path.exists(exe):
         raise RuntimeError(f'encoder not found: {exe}')
     if encoder_running():
         raise RuntimeError('the Mobiclip encoder is already open -- close it first')
-    data = os.path.join(os.environ['APPDATA'], 'Mobiclip', 'Mobiclip Encoding Tool')
+    data = mobiclip_data()
     os.makedirs(data, exist_ok=True)
     if not os.path.exists(os.path.join(data, 'User_CTR.lic')) and os.path.exists(S['license']):
         shutil.copy(S['license'], data)
     outdir = os.path.join(work, 'enc'); os.makedirs(outdir, exist_ok=True)
     js = lambda s: json.dumps(s)[1:-1]
+    wp = (lambda p: p) if IS_WIN else winpath
     with open(os.path.join(HERE, 'templates', f"template_{job['output']}.queue"), encoding='utf-8') as f:
         q = f.read()
-    q = (q.replace('__INPUT_FILE__', js(avi)).replace('__INPUT_DIR__', js(os.path.dirname(avi)))
-          .replace('__INPUT_NAME__', js(os.path.basename(avi))).replace('__OUTPUT_DIR__', js(outdir))
+    q = (q.replace('__INPUT_FILE__', js(wp(avi))).replace('__INPUT_DIR__', js(wp(os.path.dirname(avi))))
+          .replace('__INPUT_NAME__', js(os.path.basename(avi))).replace('__OUTPUT_DIR__', js(wp(outdir)))
           .replace('__BITRATE__', str(int(job.get('bitrate') or 1400))))
     passes = []
     for i in range(8):
@@ -1562,19 +1669,35 @@ def make_moflex(job, avi, work):
     started = time.time()
     if os.path.exists(S['runasdate']):
         d, t = S['runasdate_date'].split(' ', 1)
-        cmd = [S['runasdate'], '/movetime', d, t, exe, '-q', qf]
+        cmd = [wp(S['runasdate']), '/movetime', d, t, wp(exe), '-q', wp(qf)]
     else:
-        cmd = [exe, '-q', qf]
-    si = subprocess.STARTUPINFO(); si.dwFlags |= 1; si.wShowWindow = 0      # SW_HIDE
-    subprocess.Popen(cmd, cwd=work, startupinfo=si, creationflags=NO_WINDOW)
+        cmd = [wp(exe), '-q', wp(qf)]
+    if IS_WIN:
+        si = subprocess.STARTUPINFO(); si.dwFlags |= 1; si.wShowWindow = 0      # SW_HIDE
+        subprocess.Popen(cmd, cwd=work, startupinfo=si, creationflags=NO_WINDOW)
+    else:
+        subprocess.Popen([wine()] + cmd, cwd=work, env=wine_env(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     seen = False; t0 = time.time(); polls = 0
+    last = (None, None); still = 0
     while True:
         polls += 1                     # counts working seconds, so a Pause in the GUI is not mistaken for a hang
-        if encoder_running():
+        running, cpu = encoder_proc()
+        if running:
             seen = True
-        elif seen or polls > 45:
+        elif seen or polls > (45 if IS_WIN else 120):   # (Wine's first start is slower)
             break
         out = [x for x in os.listdir(outdir) if x.lower().endswith('.moflex')]
+        if running and not IS_WIN and out:
+            # under Wine the encoder stays open, idle, after its queue (Windows closes it): done once the
+            # moflex has stopped growing and the encoder has been all but idle (it still ticks over,
+            # ~0.01 s of CPU a second) for 5 s
+            size = os.path.getsize(os.path.join(outdir, out[0]))
+            idle = cpu is not None and last[1] is not None and cpu - last[1] < 0.15
+            still = still + 1 if size == last[0] and size > 0 and idle else 0
+            last = (size, cpu)
+            if still >= 5:
+                subprocess.run([wine_tool('wineserver'), '-k'], env=wine_env(), capture_output=True)
+                break
         emit('progress', stage='moflex', pct=None, elapsed=round(time.time() - t0, 1),
              note='writing' if out else ('encoding' if seen else 'starting'))
         time.sleep(1)
@@ -1634,7 +1757,7 @@ def make_open_moflex(job, info, layout, work, src=None, stage='moflex'):
     # transform block, so it does not ring into the bar. (Placing the picture on the 8 grid instead
     # made uneven bars: 2.39:1 got 32 top and 40 bottom.)
     def eye(k):
-        return (f'scale=w=iw*sar*{k}:h=ih:flags=lanczos,setsar=1,'
+        return (f'scale=w=iw*sar*{k}:h=ih:flags=lanczos:{to_601(v)},setsar=1,'
                 'scale=400:240:force_original_aspect_ratio=decrease:force_divisible_by=8:flags=lanczos,'
                 'pad=400:240:(ow-iw)/2:(oh-ih)/2:black,setsar=1,format=yuv420p')
     k = 2 if layout == 'hsbs' else 1
@@ -1783,6 +1906,42 @@ def subtitle_from_file(path, work, n, offset):
         shutil.copyfile(path, p)
         msm.scrub(p)
     return shift_sub(p, offset, work, n)
+
+def make_sub(job, it, work, n):
+    """a new subtitle track's final file, made once per job: check_subtitles() makes them all before the
+    encode (so a bad one fails in seconds, not after an hour), assemble() packs the same files after.
+    A styled (ASS) track over the player's 1 MiB -- heavy typesetting -- goes in as plain SRT text."""
+    made = job.setdefault('_subs_made', {})
+    if str(n) in made and os.path.exists(made[str(n)]):
+        return made[str(n)]
+    off = it.get('offset') or 0
+    if 'stream' in it:
+        f = it.get('file') or job['source']
+        codec = next((x['codec'] for x in probe(f)['subtitles'] if x['index'] == int(it['stream'])), '')
+        p = subtitle_from_stream(f, int(it['stream']), codec, work, n, off)
+    else:
+        p = subtitle_from_file(it['file'], work, n, off)
+    if os.path.getsize(p) > MAX_SUB_BYTES and p.lower().endswith('.ass'):
+        _, _, a2s = tools()
+        srt = os.path.join(work, f'sub{n}.plain.srt')
+        if a2s.write_srt(a2s.convert(p), srt):
+            warn(job, f'subtitle {n + 1}: the styled (ASS) track is {os.path.getsize(p) / 1048576:.1f} MB, over the'
+                      ' 1 MB the player takes -- it went in as plain text (SRT) instead')
+            p = srt
+    size = os.path.getsize(p)
+    if size > MAX_SUB_BYTES:
+        raise RuntimeError(f'subtitle {n + 1} is {size:,} bytes -- over the 1 MiB the player accepts')
+    made[str(n)] = p
+    return p
+
+def check_subtitles(job, work):
+    """every new subtitle track made and size-checked now, before any encoding"""
+    items = job.get('subtitles') or []
+    if len(items) > MAX_SUBS:
+        raise RuntimeError(f'{len(items)} subtitle tracks -- the player shows at most {MAX_SUBS}')
+    for n, it in enumerate(items):
+        if 'existing' not in it:
+            make_sub(job, it, work, n)
 
 def shift_sub(p, offset, work, n):
     if not offset:
@@ -1933,6 +2092,18 @@ def art_section(path_or_url, work):
     if len(data) != 132 * 188 * 2:
         raise RuntimeError('poster conversion produced the wrong size')
     return struct.pack('<4sIHH', b'ART5', 4 + len(data), 132, 188) + data, src
+
+def save_poster_jpg(src, dst):
+    """the poster beside the moflex, as a real JPEG whatever it came as (PNG, WebP...): copying the bytes
+    under a .jpg name gave files some programs refuse"""
+    with open(src, 'rb') as f:
+        head = f.read(3)
+    if head == b'\xff\xd8\xff':                       # already a JPEG: as it is
+        shutil.copyfile(src, dst)
+        return
+    r = run_quiet([FFMPEG, '-y', '-v', 'error', '-i', src, '-frames:v', '1', '-q:v', '2', dst])
+    if r.returncode != 0:
+        log(f'could not save the poster beside the moflex: {r.stderr.strip()[:200]}', 'super')
 
 def nfo_section(md, is3d):
     msm, _, _ = tools()
@@ -2205,16 +2376,7 @@ def assemble(job, moflex_in, existing, work, default_audio_file, is3d):
                 body = lang4(check_label(it['label'])) + body[4:]
             secs.append(section(b'SUB1', body))
             continue
-        off = it.get('offset') or 0
-        if 'stream' in it:
-            f = it.get('file') or job['source']
-            codec = next((x['codec'] for x in probe(f)['subtitles'] if x['index'] == int(it['stream'])), '')
-            p = subtitle_from_stream(f, int(it['stream']), codec, work, n, off)
-        else:
-            p = subtitle_from_file(it['file'], work, n, off)
-        data = open(p, 'rb').read()
-        if len(data) > MAX_SUB_BYTES:
-            raise RuntimeError(f'subtitle {n + 1} is {len(data):,} bytes -- over the 1 MiB the player accepts')
+        data = open(make_sub(job, it, work, n), 'rb').read()
         label = it.get('label')
         if not label and 'file' in it and it.get('file'):
             m = re.search(r'\.([a-z][a-z0-9]{1,2})\.(srt|ass|ssa)$', it['file'], re.I)
@@ -2769,6 +2931,7 @@ def run_job(jobfile):
             check_fat32(estimate_size(job, info), 'The output would be about')
             check_source_lengths(job, info)
             check_audio_decodes(job, info, src)
+            check_subtitles(job, work)
             n_alt = len(versions_to_encode(job))
             per = ['moflex'] if use_open(job) else ['avi', 'moflex']     # the open encoder reads the source itself
             total = 1 + len(per) * (1 + n_alt) + (1 if conv else 0) + (1 if want_cia else 0)
@@ -2847,8 +3010,8 @@ def run_job(jobfile):
         tmp_final = final + '.part'
         shutil.move(out, tmp_final)
         os.replace(tmp_final, final)
-        if poster_full and os.path.exists(poster_full):
-            shutil.copyfile(poster_full, os.path.splitext(final)[0] + '.jpg')
+        if job.get('save_poster') and poster_full and os.path.exists(poster_full):
+            save_poster_jpg(poster_full, os.path.splitext(final)[0] + '.jpg')
         sbs = job.get('_sbs')
         if sbs and os.path.exists(sbs) and iw3_settings(job.get('conv3d')).get('keep_sbs'):
             # kept, as asked: beside the moflex, named the way iw3 names it -- the SOURCE's name +

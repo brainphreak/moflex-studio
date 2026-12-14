@@ -512,7 +512,8 @@ namespace MoflexStudio
         ComboBox cmbKind, cmbResults, cmbCategory, cmbFormat; TextBox txtQuery, txtTitle, txtEpTitle, txtGenres, txtYear, txtRuntime, txtDate, txtDesc;
         NumericUpDown numS, numE, numQS, numQE; // the info's season/episode; the search's (like Title and the search text)
         PictureBox picArt; Label lblArt; Button btnArtKeep;
-        TextBox txtOutDir, txtOutName; Label lblAutoName; CheckBox chkSuper, chkOverwrite;
+        TextBox txtOutDir, txtOutName; Label lblAutoName; CheckBox chkSuper, chkOverwrite, chkSavePoster;
+        bool LastSavePoster() { return J.Has(settings, "save_poster") && J.B(J.G(settings, "save_poster")); }   // (off until ticked once)
         CheckBox chkCarry, chkRememberOut;
         const int TabCia = 5, TabSettings = 6;
         // CIA tab: "" = the automatic icon / banner (drawn from the poster and title), else the chosen image
@@ -810,6 +811,8 @@ namespace MoflexStudio
             Note(tOut, "Unticked = a plain moflex with only the in-band audio track (any player).", 28, 152, 554, 18);
             chkOverwrite = Add(tOut, new CheckBox { Text = "When editing a moflex in place, replace the original file", Left = 10, Top = 180, Width = 572 });
             Note(tOut, "Unticked = it is saved next to it as \"... (edited).moflex\" if the name would be the same.", 28, 202, 554, 18);
+            chkSavePoster = Add(tOut, new CheckBox { Text = "Also save the poster beside the moflex (a .jpg with the same name)", Left = 10, Top = 230, Width = 572 });
+            Note(tOut, "The 3DS doesn't need it: a SUPER MOFLEX carries its poster. New files start with your last choice.", 28, 252, 554, 18);
             bOut.Click += delegate { var p = PickFolder(txtOutDir.Text); if (p != null) txtOutDir.Text = p; };
             txtOutName.TextChanged += delegate { UpdateAutoName(); };
             chkSuper.CheckedChanged += delegate { UpdateAutoName(); };
@@ -1611,6 +1614,7 @@ namespace MoflexStudio
             txtOutDir.Text = J.S(J.G(job, "output_dir"));
             txtOutName.Text = J.S(J.G(job, "output_name"));
             chkSuper.Checked = !J.Has(job, "super") || J.B(J.G(job, "super"));
+            chkSavePoster.Checked = J.Has(job, "save_poster") ? J.B(J.G(job, "save_poster")) : LastSavePoster();
             chkOverwrite.Checked = J.B(J.G(job, "overwrite"));
             chkOverwrite.Enabled = kind != "video";
             var cia = J.G(job, "cia");
@@ -2662,7 +2666,7 @@ namespace MoflexStudio
             cmbResults.Items.Clear(); cmbCategory.Text = "Movies"; cmbFormat.SelectedIndex = 0; cmbKind.SelectedIndex = 0; numS.Value = numE.Value = numQS.Value = numQE.Value = 0;
             origShowDesc = ""; btnArtKeep.Enabled = false; SetArt("none", null);
             curTmdbId = "";
-            txtOutDir.Text = DefaultOutDir(); chkSuper.Checked = true; chkOverwrite.Checked = false;
+            txtOutDir.Text = DefaultOutDir(); chkSuper.Checked = true; chkOverwrite.Checked = false; chkSavePoster.Checked = LastSavePoster();
             btnAdd.Text = "Add to queue"; btnCancelEdit.Visible = false; lblEditing.Text = "";
             chkConv3d.Checked = false; chkKeepSbs.Checked = false; conv3dOver.Clear(); SelectItem(cmbTpl, "best");
             UpdateVideoNote(); UpdateAutoName();
@@ -2735,6 +2739,8 @@ namespace MoflexStudio
             job["output_dir"] = txtOutDir.Text.Trim();
             job["output_name"] = txtOutName.Text.Trim();
             job["overwrite"] = chkOverwrite.Checked;
+            job["save_poster"] = chkSavePoster.Checked;
+            if (LastSavePoster() != chkSavePoster.Checked) { settings["save_poster"] = chkSavePoster.Checked; try { SaveSettings(); } catch { } }   // the next file's default
             job["cia"] = new Dict { { "enabled", false } };
             if (chkCia.Checked)
             {
