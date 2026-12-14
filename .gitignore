@@ -11,3 +11,8 @@ app/iw3/
 app/iw3_templates.json
 # the CIA tab's generated icons and banners (queued jobs point at them)
 app/cia_art/
+# build output (package.sh, dotnet)
+dist/
+.cache/
+gui/bin/
+gui/obj/
