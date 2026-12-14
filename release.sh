@@ -18,8 +18,8 @@ SRC_VER=$(sed -n 's/.*const string AppVersion = "\([^"]*\)".*/\1/p' gui/*.cs | h
 [ -z "$(git status --porcelain --untracked-files=no)" ] || { echo "commit first (the packages are made from HEAD)"; exit 1; }
 git merge-base --is-ancestor HEAD origin/main 2>/dev/null || git push -q origin HEAD:main
 
-./package.sh
-D=dist
+./package.sh                                            # (OUT=... to build elsewhere than dist/)
+D=${OUT:-dist}
 m() { md5 -q "$1" 2>/dev/null || md5sum "$1" | cut -d' ' -f1; }
 W=$(m $D/Moflex.Studio.zip); A=$(m $D/Moflex.Studio-macos-arm64.zip); X=$(m $D/Moflex.Studio-macos-x64.zip); L=$(m $D/Moflex.Studio-x86_64.AppImage)
 printf '%s\n%s\n' "$VER" "$W" > $D/latest.txt

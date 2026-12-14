@@ -12,8 +12,10 @@ cd "$(dirname "$0")"
 export PATH="$HOME/.dotnet:$PATH" DOTNET_CLI_TELEMETRY_OPTOUT=1
 VER=$(sed -n 's/.*const string AppVersion = "\([^"]*\)".*/\1/p' gui/*.cs | head -1)
 [ -n "$VER" ] || { echo "no AppVersion in gui/"; exit 1; }
-OUT=dist; WORK=.cache/pkg
+# OUT / WORK: where the packages and the build files go (default dist/ and .cache/pkg; both get big)
+OUT=${OUT:-dist}; WORK=${WORK:-.cache/pkg}
 rm -rf "$OUT" "$WORK"; mkdir -p "$OUT" "$WORK"
+OUT=$(cd "$OUT" && pwd); WORK=$(cd "$WORK" && pwd)
 
 # the backend, as committed
 git archive --format=tar HEAD app moflex-studio.cmd README.md | (mkdir -p "$WORK/src" && tar -x -C "$WORK/src")
@@ -29,7 +31,7 @@ pub win-x64
 W="$WORK/win/Moflex Studio"; mkdir -p "$W"
 cp "$WORK/pub-win-x64/Moflex Studio.exe" "$W/"
 cp -R "$WORK/src/app" "$WORK/src/moflex-studio.cmd" "$WORK/src/README.md" "$W/"
-(cd "$WORK/win" && zip -q -r -X "$OLDPWD/$OUT/Moflex.Studio.zip" "Moflex Studio")
+(cd "$WORK/win" && zip -q -r -X "$OUT/Moflex.Studio.zip" "Moflex Studio")
 
 # ---- icons: the clown, from the Windows .ico
 mkdir -p "$WORK/icon.iconset"
@@ -64,7 +66,7 @@ for a in arm64 x64; do
 </dict></plist>
 PL
     codesign --force --deep -s - "$A" 2>/dev/null || true      # ad-hoc: Apple Silicon won't run unsigned code
-    (cd "$WORK/mac-$a" && ditto -c -k --keepParent "Moflex Studio.app" "$OLDPWD/$OUT/Moflex.Studio-macos-$a.zip")
+    (cd "$WORK/mac-$a" && ditto -c -k --keepParent "Moflex Studio.app" "$OUT/Moflex.Studio-macos-$a.zip")
 done
 
 # ---- Linux AppImage (the AppImage runtime + a squashfs of the app), as Big Top's
