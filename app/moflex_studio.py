@@ -1620,6 +1620,8 @@ def wine():
                            'or choose the open encoder in Settings')
     return w
 
+_wine_used = False      # this run started Wine (the watchdog shuts it down only then)
+
 def wine_env():
     return dict(os.environ, WINEPREFIX=os.path.join(data_dir(), 'wine-prefix'), WINEDEBUG='-all')
 
@@ -1636,6 +1638,8 @@ def mobiclip_data():
     """the encoder's licence/temp folder: %APPDATA%\\Mobiclip\\Mobiclip Encoding Tool (in Wine's prefix off Windows)"""
     if IS_WIN:
         return os.path.join(os.environ['APPDATA'], 'Mobiclip', 'Mobiclip Encoding Tool')
+    global _wine_used
+    _wine_used = True
     env = wine_env()
     pre = env['WINEPREFIX']
     if not os.path.isdir(os.path.join(pre, 'drive_c', 'users')):
@@ -1656,7 +1660,10 @@ def encoder_proc():
     r = run_quiet(['ps', '-axo', 'time=,command='])
     cpu = None
     for line in r.stdout.splitlines():
-        if 'MobiclipMulticoreEncoder' in line and 'RunAsDate' not in line:
+        # the encoder itself (under Wine: ...MobiclipMulticoreEncoder.exe), not RunAsDate starting it,
+        # nor any other program whose command line merely mentions it (grep, an editor)
+        f = line.split(None, 1)
+        if len(f) == 2 and _is_encoder(f[1]):
             t = line.split(None, 1)[0]                     # [[dd-]hh:]mm:ss[.cc]
             d, _, t = t.rpartition('-')
             secs = 0.0
@@ -1664,6 +1671,19 @@ def encoder_proc():
                 secs = secs * 60 + float(part)
             cpu = (cpu or 0) + secs + (int(d) * 86400 if d else 0)
     return cpu is not None, cpu
+
+def _is_encoder(cmd):
+    prog = re.split(r'\s+-', cmd, maxsplit=1)[0].replace('\\', '/').rsplit('/', 1)[-1].lower()
+    return prog.startswith('mobiclipmulticoreencoder.exe')
+
+def _encoder_pids():
+    """Mac/Linux: the pids of the Mobiclip encoder running under Wine"""
+    out = []
+    for line in run_quiet(['ps', '-axo', 'pid=,command=']).stdout.splitlines():
+        f = line.split(None, 1)
+        if len(f) == 2 and _is_encoder(f[1]):
+            out.append(int(f[0]))
+    return out
 
 def encoder_running():
     return encoder_proc()[0]
@@ -3077,10 +3097,55 @@ def run_job(jobfile):
         if not job.get('keep_work'):
             shutil.rmtree(work, ignore_errors=True)
 
+def _watch_parent():
+    """Mac/Linux: when the window that started this job goes away without stopping it (a crash or a
+    force-quit), stop everything this job started -- Windows does this with a Job object. Off Windows the
+    Mobiclip encoder runs under Wine's server, not as a child, so Wine is shut down too."""
+    import threading, signal
+    parent = os.getppid()
+    def kids(pid):
+        try:
+            rows = subprocess.run(['ps', '-axo', 'pid=,ppid='], capture_output=True, text=True).stdout.split('\n')
+        except Exception:
+            return []
+        tree, out, todo = {}, [], [pid]
+        for r in rows:
+            f = r.split()
+            if len(f) == 2:
+                tree.setdefault(int(f[1]), []).append(int(f[0]))
+        while todo:
+            for c in tree.get(todo.pop(), []):
+                out.append(c); todo.append(c)
+        return out
+    def loop():
+        while os.getppid() == parent:
+            time.sleep(2)
+        # repeated: Wine may be part-way through starting the encoder, which then comes back after one
+        # wineserver -k. Done after 3 passes in a row with nothing left (or 30 s).
+        clean, t0 = 0, time.time()
+        while clean < 3 and time.time() - t0 < 30:
+            left = kids(os.getpid()) + (_encoder_pids() if _wine_used else [])
+            for k in left:
+                try:
+                    os.kill(k, signal.SIGKILL)
+                except OSError:
+                    pass
+            try:
+                if _wine_used:
+                    subprocess.run([wine_tool('wineserver'), '-k'], env=wine_env(), capture_output=True, timeout=20)
+            except Exception:
+                pass
+            clean = 0 if left else clean + 1
+            time.sleep(1)
+        os._exit(1)
+    threading.Thread(target=loop, daemon=True).start()
+
 def main():
     a = sys.argv[1:]
     if not a:
         print(__doc__); sys.exit(1)
+    if os.name != 'nt' and os.environ.get('MOFLEX_STUDIO_DATA') and a[0] in ('run', 'iw3-install', 'iw3-fetch', 'iw3-import-models'):
+        _watch_parent()
     try:
         if a[0] == 'probe':
             print(json.dumps(probe(a[1]), ensure_ascii=False, indent=1))
