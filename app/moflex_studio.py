@@ -65,6 +65,12 @@ import time
 import uuid
 
 HERE = os.path.dirname(os.path.realpath(__file__))
+# where Studio writes: settings, downloaded tools (bin/), iw3. The window passes MOFLEX_STUDIO_DATA on every
+# system (Windows: the app folder itself, as before; Mac/Linux: a per-user folder, since the app's own files
+# may be read-only inside a .app or an AppImage). Run by hand without it: next to this file.
+DATA = os.environ.get('MOFLEX_STUDIO_DATA') or HERE
+os.makedirs(DATA, exist_ok=True)
+EXE = '.exe' if os.name == 'nt' else ''
 IS_WIN = os.name == 'nt'
 IS_MAC = sys.platform == 'darwin'
 NO_WINDOW = 0x08000000 if IS_WIN else 0
@@ -77,10 +83,10 @@ MAX_VERSIONS = 3                        # alternate video versions besides the m
 # ------------------------------------------------------------------ settings
 def load_settings():
     s = {
-        'ffmpeg_dir': os.path.join(HERE, 'bin') if os.path.isdir(os.path.join(HERE, 'bin')) else '',
+        'ffmpeg_dir': os.path.join(DATA, 'bin') if os.path.isdir(os.path.join(DATA, 'bin')) else '',
         'encoder_dir': os.path.join(HERE, 'encoder'),
         'encoder': 'mobiclip',          # the moflex encoder: 'mobiclip' (Nintendo's, Windows) or 'open'
-        'open_encoder': os.path.join(HERE, 'bin', 'moflex-ffmpeg.exe' if os.name == 'nt' else 'moflex-ffmpeg'),
+        'open_encoder': os.path.join(DATA, 'bin', 'moflex-ffmpeg' + EXE),
         'runasdate': os.path.join(HERE, 'RunAsDate.exe'),
         'runasdate_date': '14\\01\\2022 00:00:00',
         'license': os.path.join(HERE, 'User_CTR.lic'),
@@ -91,7 +97,7 @@ def load_settings():
         'wine': '',                     # Mac/Linux: the wine that runs the Mobiclip encoder ('' = Studio's own on a
                                         # Mac, downloaded the first time; the system's on Linux)
     }
-    p = os.path.join(HERE, 'settings.json')
+    p = os.path.join(DATA, 'settings.json')
     if os.path.exists(p):
         with open(p, encoding='utf-8') as f:
             s.update(json.load(f))
@@ -1059,7 +1065,7 @@ IW3_TEMPLATES = {
     'low':    {'label': 'Low quality (low-end graphics card)', 'model': 'Distill_Any_S', 'resolution': 392,
                'method': 'row_flow_v3', 'convergence_mode': 'constant'},
 }
-IW3_TEMPLATES_FILE = os.path.join(HERE, 'iw3_templates.json')
+IW3_TEMPLATES_FILE = os.path.join(DATA, 'iw3_templates.json')
 
 def iw3_templates():
     """the built-in templates, then the user's own (which may replace a built-in one by name)"""
@@ -1119,9 +1125,18 @@ def iw3_delete_template(name):
 # packages (not its GUI), and the models the default template needs. iw3's own installer also fetches
 # every depth model and waifu2x's (~11 GB) -- here any other model downloads when a job first uses it.
 IW3_PY_URL = 'https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip'
+# Mac/Linux: python-build-standalone's Python 3.12 (pip included); nunif's requirements-torch.txt picks
+# PyTorch per system itself (Apple GPU on a Mac, CUDA on Linux)
+def _pbs_triple():
+    import platform
+    if IS_MAC:
+        return 'aarch64-apple-darwin' if platform.machine().lower() in ('arm64', 'aarch64') else 'x86_64-apple-darwin'
+    return 'x86_64-unknown-linux-gnu'
+IW3_PY_TGZ = ('https://github.com/astral-sh/python-build-standalone/releases/download/20261211/'
+              f'cpython-3.12.16+20261211-{_pbs_triple()}-install_only.tar.gz')
 IW3_GETPIP_URL = 'https://bootstrap.pypa.io/get-pip.py'
 IW3_SRC_URL = 'https://codeload.github.com/nagadomi/nunif/zip/refs/heads/master'
-IW3_HOME = os.path.join(HERE, 'iw3')
+IW3_HOME = os.path.join(DATA, 'iw3')
 
 def _fetch(url, dest, what, stage='iw3-install'):
     import urllib.request
@@ -1264,17 +1279,24 @@ def iw3_fetch_models(models, index=1, total=1, where=None):
 def iw3_install(models=('Distill_Any_L',)):
     """iw3 into app\\iw3 (see above), with the chosen models, its progress as events"""
     import zipfile
-    if not IS_WIN:
-        raise RuntimeError('iw3 is installed this way on Windows only')
     root = IW3_HOME
     tmp = os.path.join(root, 'tmp')
     os.makedirs(tmp, exist_ok=True)
-    py = os.path.join(root, 'python', 'python.exe')
+    py = os.path.join(root, 'python', 'python.exe') if IS_WIN else os.path.join(root, 'python', 'bin', 'python3')
     env = iw3_env(py)
     total = 4 + max(1, len(models))
     # 1. Python 3.12 (embeddable), set up to find nunif and installed packages
     emit('stage', stage='iw3-install', index=1, total=total, text='Downloading Python 3.12 for iw3')
-    if not os.path.isfile(py) or not os.path.isfile(os.path.join(root, 'python', 'Scripts', 'pip.exe')):
+    if not IS_WIN and not os.path.isfile(py):
+        import tarfile
+        shutil.rmtree(os.path.join(root, 'python'), ignore_errors=True)
+        t = os.path.join(tmp, 'python.tar.gz')
+        _fetch(IW3_PY_TGZ, t, 'Python')
+        with tarfile.open(t) as tf:
+            tf.extractall(root, filter='tar')               # -> root/python/bin/python3 (pip included)
+        with open(os.path.join(root, 'python', 'lib', 'python3.12', 'site-packages', 'nunif.pth'), 'w') as f:
+            f.write(os.path.join(root, 'nunif') + '\n')    # (the Windows ._pth line's job: import nunif's code)
+    elif IS_WIN and (not os.path.isfile(py) or not os.path.isfile(os.path.join(root, 'python', 'Scripts', 'pip.exe'))):
         shutil.rmtree(os.path.join(root, 'python'), ignore_errors=True)
         z = os.path.join(tmp, 'python.zip')
         _fetch(IW3_PY_URL, z, 'Python')
@@ -1366,6 +1388,8 @@ def iw3_layout(d):
     if not os.path.isfile(os.path.join(nunif, 'iw3', 'cli.py')):
         return None
     pys = [os.path.join(os.path.dirname(nunif), 'python', exe)]
+    if not IS_WIN:                                   # Studio's own install on a Mac/Linux (python-build-standalone)
+        pys.insert(0, os.path.join(os.path.dirname(nunif), 'python', 'bin', 'python3'))
     for v in ('.venv', 'venv', 'env'):
         pys.append(os.path.join(nunif, v, 'Scripts' if IS_WIN else 'bin', exe))
     for py in pys:
@@ -1551,7 +1575,9 @@ def iw3_convert(job, info, out):
 
 def data_dir():
     """where Studio keeps big things that aren't part of the app (Wine and its prefix)"""
-    if IS_WIN:
+    if os.environ.get('MOFLEX_STUDIO_DATA'):
+        d = DATA
+    elif IS_WIN:
         d = os.path.join(os.environ.get('LOCALAPPDATA') or os.path.expanduser('~'), 'Moflex Studio')
     elif IS_MAC:
         d = os.path.expanduser('~/Library/Application Support/Moflex Studio')
@@ -2527,8 +2553,11 @@ def encode_versions(job, work, is3d, first_stage, total):
 # CLOWNSEC Player also opens in place). Built by FoofooTheGuy's VidInjector9002-CLI, fetched from its
 # GitHub release the first time it's needed (not shipped with Studio).
 VIDINJ_VER = 'v3.5.1'
-VIDINJ_URL = f'https://github.com/FoofooTheGuy/VidInjector9000/releases/download/{VIDINJ_VER}/Windows.zip'
-VIDINJ_EXE = os.path.join(HERE, 'bin', 'vidinjector', 'VidInjector9002-CLI.exe')
+# (its Mac build is Intel-only: runs under Rosetta on Apple Silicon. The Linux build's banner frame matches the
+# Windows one apart from the picture area, which Studio overwrites.)
+VIDINJ_ZIP = 'Windows.zip' if IS_WIN else 'MacOS.zip' if IS_MAC else 'Linux.zip'
+VIDINJ_URL = f'https://github.com/FoofooTheGuy/VidInjector9000/releases/download/{VIDINJ_VER}/{VIDINJ_ZIP}'
+VIDINJ_EXE = os.path.join(DATA, 'bin', 'vidinjector', VIDINJ_VER, 'VidInjector9002-CLI' + EXE)
 
 def vidinjector():
     if os.path.exists(VIDINJ_EXE):
@@ -2539,12 +2568,14 @@ def vidinjector():
     log(f'downloading VidInjector9002-CLI {VIDINJ_VER} (first CIA only)', 'cia')
     _fetch(VIDINJ_URL, z, 'VidInjector9002-CLI', stage='cia')
     with zipfile.ZipFile(z) as zf:
-        name = next((n for n in zf.namelist() if n.endswith('/VidInjector9002-CLI.exe')), None)
+        name = next((n for n in zf.namelist() if n.endswith('/VidInjector9002-CLI' + EXE)), None)
         if not name:
-            raise RuntimeError('VidInjector9002-CLI.exe is not in the VidInjector download')
+            raise RuntimeError(f'VidInjector9002-CLI{EXE} is not in the VidInjector download')
         with zf.open(name) as i, open(VIDINJ_EXE + '.part', 'wb') as o:
             shutil.copyfileobj(i, o)
     os.replace(VIDINJ_EXE + '.part', VIDINJ_EXE)
+    if not IS_WIN:
+        os.chmod(VIDINJ_EXE, 0o755)
     os.remove(z)
     return VIDINJ_EXE
 
@@ -2708,11 +2739,18 @@ def build_cia(job, final, work, outdir=None):
 KIT_VER = '61213.30'
 KIT_URL = ('https://github.com/brainphreak/clownsec-moflex-player/releases/download/'
            f'studio-kit-{KIT_VER}/clownsec-player-kit-{KIT_VER}.zip')
-KIT_DIR = os.path.join(HERE, 'bin', 'clownsec_player', KIT_VER)
+KIT_DIR = os.path.join(DATA, 'bin', 'clownsec_player', KIT_VER)
 MAKEROM_VER = 'v0.19.0'
+def _makerom_zip():
+    import platform
+    if IS_WIN:
+        return 'win_x86_64'
+    if IS_MAC:
+        return 'macos_arm64' if platform.machine().lower() in ('arm64', 'aarch64') else 'macos_x86_64'
+    return 'ubuntu_x86_64'
 MAKEROM_URL = (f'https://github.com/3DSGuy/Project_CTR/releases/download/makerom-{MAKEROM_VER}/'
-               f'makerom-{MAKEROM_VER}-win_x86_64.zip')
-MAKEROM_EXE = os.path.join(HERE, 'bin', 'makerom', MAKEROM_VER, 'makerom.exe')
+               f'makerom-{MAKEROM_VER}-{_makerom_zip()}.zip')
+MAKEROM_EXE = os.path.join(DATA, 'bin', 'makerom', MAKEROM_VER, 'makerom' + EXE)
 
 def _fetch_zip(url, what, pick, dest_dir):
     """download a zip once and keep the files `pick` chooses (name -> file name, or None) in dest_dir"""
@@ -2736,10 +2774,13 @@ def _fetch_zip(url, what, pick, dest_dir):
 
 def makerom():
     if not os.path.exists(MAKEROM_EXE):
+        mk = 'makerom' + EXE
         got = _fetch_zip(MAKEROM_URL, f'makerom {MAKEROM_VER}',
-                         lambda n: 'makerom.exe' if n.lower().endswith('makerom.exe') else None, os.path.dirname(MAKEROM_EXE))
-        if 'makerom.exe' not in got:
-            raise RuntimeError('makerom.exe is not in the makerom download')
+                         lambda n: mk if os.path.basename(n).lower() == mk else None, os.path.dirname(MAKEROM_EXE))
+        if mk not in got:
+            raise RuntimeError(f'{mk} is not in the makerom download')
+        if not IS_WIN:
+            os.chmod(MAKEROM_EXE, 0o755)
     return MAKEROM_EXE
 
 KIT_FILES = ('clownsec_player.elf', 'player.rsf', 'banner.bcwav', 'kit.txt')
