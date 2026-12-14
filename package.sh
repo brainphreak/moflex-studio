@@ -95,7 +95,9 @@ Categories=AudioVideo;Video;
 Terminal=false
 X-AppImage-Version=$VER
 DESK
-mksquashfs "$AD" "$WORK/app.squashfs" -root-owned -noappend -comp gzip -quiet
+# everything readable and runnable by every user: a drive without Unix permissions (exFAT) leaves the
+# copied files owner-only, and in the AppImage they'd belong to root
+mksquashfs "$AD" "$WORK/app.squashfs" -root-owned -noappend -comp gzip -quiet -action 'chmod(755)@true'
 cat "$RT" "$WORK/app.squashfs" > "$OUT/Moflex.Studio-x86_64.AppImage"
 chmod +x "$OUT/Moflex.Studio-x86_64.AppImage"
 
