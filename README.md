@@ -1,6 +1,6 @@
 # Moflex Studio
 
-An all-in-one **SUPER MOFLEX** builder for Windows. Give it a video file, a moflex or a SUPER MOFLEX. It produces a 3DS-ready moflex with track 1 audio, up to 7 more audio tracks, up to 3 other versions of the video (e.g. colour and black-and-white), up to 16 subtitle tracks, metadata and a poster. It updates itself from **Settings → Check for updates**.
+An all-in-one **SUPER MOFLEX** builder for **Windows, macOS and Linux** (the same app and features on all three). Give it a video file, a moflex or a SUPER MOFLEX. It produces a 3DS-ready moflex with track 1 audio, up to 7 more audio tracks, up to 3 other versions of the video (e.g. colour and black-and-white), up to 16 subtitle tracks, metadata and a poster. It updates itself from **Settings → Check for updates**.
 
 Special thanks to lenn3 for discovering that raw AVI without audio prevents the moflex encoder hang at 99%, now things are super fast
 
@@ -22,27 +22,38 @@ Special thanks to lenn3 for discovering that raw AVI without audio prevents the 
 - [Command line](#command-line)
 - [How it works](#how-it-works)
 - [Folder layout](#folder-layout)
-- [Building the exe](#building-the-exe)
+- [Building](#building)
 - [Releasing an update](#releasing-an-update)
 
 ---
 
 ## Install
 
-1. Download **`Moflex.Studio.zip`** from the [Releases page](../../releases) (log in to GitHub first; the repo is private).
-2. Unzip it anywhere: Desktop, another drive or a USB stick. Nothing gets installed.
-3. Run **`Moflex Studio.exe`**.
-   - Windows SmartScreen may say "Windows protected your PC" because the app isn't code-signed. Click **More info → Run anyway**. You only have to do this once.
-4. **First launch only:** it downloads two tools on its own, with progress shown in the bottom status bar:
-   - **Python 3.11** (embeddable, about 11 MB) from python.org, into `app\python`
-   - **ffmpeg** (about 110 MB) from gyan.dev, into `app\bin`
+Download the one for your computer from the [Releases page](../../releases/latest). Nothing gets installed, and each one updates itself.
 
-   When the status bar says **Ready**, you're set. If a download fails, go to **Settings → Download missing tools** to retry.
-5. *(Optional)* Paste your own **TMDB token** into **Settings** and click **Save settings**. Without one, *Search TMDB* goes through clownsec.com.
+| System | Download | Then |
+|---|---|---|
+| **Windows** 10/11, 64-bit | `Moflex.Studio.zip` | Unzip it anywhere (Desktop, another drive, a USB stick) and run **`Moflex Studio.exe`**. SmartScreen may say "Windows protected your PC" because the app isn't code-signed: click **More info → Run anyway** (once). |
+| **macOS** 12 or later, Apple Silicon | `Moflex.Studio-macos-arm64.zip` | Unzip it and move **Moflex Studio** to Applications. The app isn't notarized by Apple, so the first time **right-click it → Open → Open** (or System Settings → Privacy & Security → **Open Anyway**). |
+| **macOS**, Intel | `Moflex.Studio-macos-x64.zip` | The same. |
+| **Linux** x86-64 | `Moflex.Studio-x86_64.AppImage` | `chmod +x Moflex.Studio-x86_64.AppImage` and run it. It needs FUSE 2 (Ubuntu 24.04: `sudo apt install libfuse2t64`). |
 
-Requirements: Windows 10 or 11, 64-bit. It uses the .NET Framework 4.8 that Windows already includes. Free disk space: the temporary lossless AVI is about **8–9 GB for a 90-minute movie**. It goes in your `%TEMP%` folder and is deleted automatically.
+**First launch:** it downloads what it needs on its own, with progress in the bottom status bar:
+- **Python 3.11**: on Windows the embeddable one from python.org (about 11 MB); on macOS/Linux python-build-standalone (about 70 MB)
+- **ffmpeg**: gyan.dev's build on Windows (about 110 MB), martin-riedl.de's on macOS/Linux
 
-To remove it, delete the folder.
+When the status bar says **Ready**, you're set. If a download fails, go to **Settings → Download missing tools** to retry. **Download missing tools** also gets the optional *open* moflex encoder.
+
+**The Mobiclip encoder on macOS and Linux** is Nintendo's Windows program, so it runs under **Wine**. The output is byte-for-byte the same as on Windows.
+- **macOS:** Studio downloads its own Wine (about 230 MB) the first time you encode with Mobiclip. On Apple Silicon, macOS may ask to install **Rosetta** for it: say yes.
+- **Linux:** install your distribution's Wine first (Ubuntu: `sudo apt install wine`).
+- Or choose the **open encoder** (Settings), which runs natively everywhere.
+
+*(Optional)* Paste your own **TMDB token** into **Settings** and click **Save settings**. Without one, *Search TMDB* goes through clownsec.com.
+
+Free disk space: the temporary lossless AVI is about **8–9 GB for a 90-minute movie**. It goes in your temp folder and is deleted automatically.
+
+To remove Studio, delete it (and, on macOS/Linux, its data folder: see [Where files go](#where-files-go)).
 
 ---
 
@@ -52,6 +63,7 @@ To remove it, delete the folder.
 - **Settings → Check for updates** (the button then reads **Update to 1.x**) downloads the new version, checks it, and restarts the app into it. It takes a few seconds.
 - Your **settings, queue, Python and ffmpeg are kept**: the update only replaces the app's own files.
 - It won't update while the queue is running. Finish or stop the queue first.
+- Coming from 2.5 or older on Windows, the update button installs 2.6 like any update.
 - **Coming from 1.2 or older** (no update button yet): download `Moflex.Studio.zip` from the [Releases page](../../releases) once and unzip it over the old folder. Close the app first. After that, updates come through the button.
 
 ---
@@ -87,8 +99,8 @@ Shows what was detected:
 
 | Setting | Meaning |
 |---|---|
-| **Source layout** | **Auto** (detected), **2D**, **Half SBS** (each eye squeezed to half width) or **Full SBS** (each eye full width). Auto uses the shape of the picture and words like "SBS" in the file name. Set it yourself if Auto guesses wrong. |
-| **Output** | **3D** (two 400x240 eyes) or **2D** (one 400x240 picture). 2D output from an SBS source uses the left eye. For a moflex input, this only sets the 3D flag the player reads. |
+| **Source layout** | **Auto** (detected), **2D**, **Half SBS** (each eye squeezed to half width), **Full SBS** (each eye full width), **Half over-under** (each eye squeezed to half height) or **Full over-under** (each eye full height). Over-under: the top picture is the left eye. Auto uses the shape of the picture and words in the file name ("SBS"; "OU", "HOU", "TAB", "over-under", "top and bottom"). Set it yourself if Auto guesses wrong. |
+| **Output** | **3D** (two 400x240 eyes) or **2D** (one 400x240 picture). 2D output from a 3D source uses the left eye. For a moflex input, this only sets the 3D flag the player reads. |
 | **Bitrate** | video bitrate in kbps. 1400 is the default (the official 3D setting). |
 | **2D → 3D (iw3)** | makes a **2D** source 3D (see below). Pick a **template**; **Settings...** shows every setting. **Keep the 3D side-by-side video** saves iw3's full SBS file beside the output (it's deleted otherwise). |
 
@@ -107,7 +119,7 @@ With **2D → 3D (iw3)** ticked, a 2D film becomes a real 3D moflex. [iw3](https
 
 - **Settings...** shows every iw3 setting (model, 3D strength, convergence, method, edge fix, flicker reduction...). **Use for this video** changes them for this video only; **Save as template...** keeps them as a template of your own (in `app\iw3_templates.json`), listed with the others. Any model iw3 knows can be typed in, e.g. `VDA_L` (Video Depth Anything).
 - **Every converted file says how it was made**: its info gets a line like `conv3d=iw3 best: Distill_Any_L d1.7 c0.65 sod_v1 mlbw_l2s r512 e3/1 ema0.99`. A template you changed shows as `best (changed)`, so a file made with a smaller model is always told apart.
-- **Install iw3...** appears when Studio can't find iw3. It runs iw3's own Windows installer into `%LOCALAPPDATA%\Moflex Studio\iw3`: a private Python, PyTorch with graphics-card support and the models, **several GB**. An existing install in `Documents\iw3` is found by itself; one elsewhere can be set in **Settings...** (iw3 folder).
+- **Install iw3...** appears when Studio can't find iw3. It installs iw3 into Studio's own folder (`iw3`, see [Where files go](#where-files-go)): a private Python, PyTorch with graphics-card support (NVIDIA on Windows/Linux, the Apple GPU on a Mac) and the models, **several GB**. An existing install in `Documents\iw3` is found by itself; one elsewhere can be set in **Settings...** (iw3 folder).
 - **It's slow**: an RTX 4090 does about 0.6x real time with Best (a 1-minute 1080p clip took 2:34 in all; 1:20 with Low), so a 2-hour film takes roughly 3 hours. An NVIDIA card is strongly recommended.
 
 **Versions of the film** (up to 4 in all, e.g. a colour and a black-and-white master):
@@ -157,7 +169,7 @@ With **2D → 3D (iw3)** ticked, a 2D film becomes a real 3D moflex. [iw3](https
 ![Info tab](docs/tab-info.png)
 
 - **TMDB search:**
-  1. Choose **Movie** or **TV episode**, check the search text (pre-filled from the title), and click **Search TMDB**.
+  1. Choose the type (**Movie**, **TV episode**, **Anime episode**, **Anime film**...), check the search text (pre-filled from the title), and click **Search TMDB**.
   2. Pick a result from the dropdown. Title, year, genres, runtime, date and description are filled in.
 - **TV episodes:**
   1. Set **S** (season) and **E** (episode) next to the search *before* picking the show, so the episode title and description are fetched too.
@@ -166,12 +178,13 @@ With **2D → 3D (iw3)** ticked, a 2D film becomes a real 3D moflex. [iw3](https
   4. The file name always uses the two-digit form: `S01e05`, never `S1e5`, so episodes sort in the right order everywhere.
 - **Next episodes:** after you queue a TV episode, a box appears at the bottom of this tab: *Next episodes: use the info and poster of ...*. While it's ticked, every episode you open or drop next gets the same show title, year, genres, category, format and poster. Season and episode come from each file's name, or count up from the last one. If you picked the show from TMDB, each episode's title and description are fetched automatically. That makes a whole season one drag and drop. Untick it to stop. A movie file is never touched by it.
 - **Minutes** is filled in from the length of the file. TMDB's number is only used when the length can't be read.
-- **Type** (Movie, TV episode, Short, Music video) is what the video *is*. **Category** is the shelf it sits on in the CLOWNSEC player. The shelf follows the type (TV episode → TV Shows) unless you pick one of its own, such as **Anime** or **Concerts**; then it stays put. Both are saved in the file.
+- **Type** (Movie, TV episode, Anime episode, Anime film, Short, Music video) is what the video *is*. **Category** is the shelf it sits on in the CLOWNSEC player. The shelf follows the type (TV episode → TV Shows, Anime episode or Anime film → Anime) unless you pick one of its own, such as **Concerts**; then it stays put. Both are saved in the file. (Anime episode is saved as an episode on the Anime shelf, Anime film as a movie on it.)
+- **Genres:** type them, or click **Genres...** to tick them from a list (TMDB's movie and TV genres, and Anime). Genres you typed that aren't in the list are kept.
 - **Specials:** season **0** holds a show's specials (`S00e03`), and episode **0** is a season's special (`S04e00`). Both are saved and shown as episodes of the show.
 - **Everything is stored inside the file:** type, show title, season, episode and episode title along with the rest, so the CLOWNSEC player and Big Top know what a file is even after it's renamed. The file name is only a fallback, for files made before Studio 1.7: open one and add it to the queue to store its info (seconds, no re-encode).
 - **Format:** `converted` for 2D→3D conversions and `native` for real 3D.
 - **Poster:**
-  - **Image...** uses your own picture. Use this for your "in 3D" artwork.
+  - **Image...** uses your own picture (PNG, JPEG or WebP). Use this for your "in 3D" artwork.
   - **None** removes it.
   - **Keep original** keeps the one the file already has.
   - A TMDB pick fills in the TMDB poster when there isn't one already.
@@ -190,25 +203,27 @@ With **2D → 3D (iw3)** ticked, a 2D film becomes a real 3D moflex. [iw3](https
 - **Over 4 GB:** a 3DS SD card is FAT32, which can't hold a file of 4 GB or more. Studio refuses such a job when you add it (and checks again before writing). Lower the bitrate, or drop audio tracks or versions.
 - **Replace the original file:** when editing a moflex in place. Otherwise, if the name would be the same, it's saved as `... (edited).moflex`.
 
-If you set a poster, a `.jpg` copy of it is saved next to the moflex.
+- **Also save the poster beside the moflex:** saves a `.jpg` copy of the poster with the same name. Studio remembers whether it was ticked.
 
 ### CIA
 
-Builds an installable **CIA** from the finished moflex, so the film shows up on the HOME Menu with its own icon and banner (install it with FBI). The CIA plays in the 3DS's own video player, and CLOWNSEC Player can open it in place too. Studio uses [VidInjector9002-CLI](https://github.com/FoofooTheGuy/VidInjector9000) by FoofooTheGuy, downloaded from its GitHub release the first time you build a CIA (into `app\bin\vidinjector`).
+Builds an installable **CIA** from the finished moflex, so the film shows up on the HOME Menu with its own icon and banner (install it with FBI). Everything Studio needs for it downloads the first time you build a CIA: [makerom](https://github.com/3DSGuy/Project_CTR), the CLOWNSEC Player kit, and [VidInjector9002-CLI](https://github.com/FoofooTheGuy/VidInjector9000) by FoofooTheGuy (its banner frame; on Apple Silicon Macs it runs under Rosetta).
 
+- **Player:**
+  - **CLOWNSEC Player (recommended, the default):** a single-title CLOWNSEC Player that opens on the CIA's film list. Everything in a SUPER MOFLEX works: subtitles, audio tracks, versions, resume and the film's info.
+  - **Nintendo video player:** the 3DS's own video app. It plays the video with its main audio track only (it stops about 2 seconds before the end of a file with SUPER MOFLEX extras, so those are left out of its copy).
 - **Also build a CIA when the moflex is done:** off by default. The `.cia` is saved next to the moflex, with the same name.
 - **CIA only:** for a moflex that is already finished. Studio doesn't make a new moflex; it just packs the one you opened. The `.cia` goes next to it, or into the Output tab's folder if one is set.
-- **HOME name / HOME long name / Publisher:** the app's names on the HOME Menu (under the icon, and in the top screen's info). The grey text shows the automatic name. Leave Name and Long name empty to use the title and year from *Info + poster* (an episode: `S01E02` and its title), or the file's own info.
-- **Icon and banner:** the previews show exactly what goes into the CIA. **Auto** draws them for you: the poster and title when there is a poster, or a coloured tile with the title (and its initials on the icon) when there isn't. **Image...** uses your own picture instead, cropped to fill (icon 48x48, banner 200x120).
-- **Several films in one CIA...:** one CIA with a menu of up to 27 films or episodes (Nintendo's multi-video app). Add the moflex files, put them in order and edit each one's menu title (from the file's info). Each film gets a menu picture made from its poster; the CIA's icon and banner come from the first poster. The films must come to under 4 GB in all (the SD card is FAT32). It's added to the queue like any job.
+- **HOME name / HOME long name / Publisher:** the app's names on the HOME Menu (under the icon, and in the top screen's info). They're filled in for you from *Info + poster* (the title, and the title and year; an episode: `S01E02` and its title), or the file's own info. Change them as you like; the long name can be blank.
+- **Icon and banner:** the previews show exactly what goes into the CIA. **Auto** draws them for you: the poster and title when there is a poster, or a coloured tile with the title (and its initials on the icon) when there isn't. **Image...** uses your own picture (PNG, JPEG or WebP) instead, cropped to fill (icon 48x48, banner 200x120). The banner gets the film-reel border.
+- **Several films in one CIA...:** one CIA with up to 27 films or episodes. Add the moflex files and put them in order. Select one to change its **title** in the menu and its **picture** (**Image...**, or **Auto**: its poster, or a drawn one when it has none). Your files aren't changed: the edits go into the CIA's copy. The films must come to under 4 GB in all (the SD card is FAT32). It's added to the queue like any job.
 - **Title ID:** worked out from the names, so building the same film again installs over the old CIA instead of beside it.
-- **What goes in:** the video with its main audio track. A SUPER MOFLEX's extras (other audio tracks, subtitles, versions, info) stay in the `.moflex`, because Nintendo's video player stops about 2 seconds before the end of a file that has them. A CIA built around CLOWNSEC Player, which keeps everything, is planned.
 
 ### Settings
 
 ![Settings tab](docs/tab-settings.png)
 
-- **TMDB token:** the *API Read Access Token* from <https://www.themoviedb.org/settings/api>. It's stored only in `app\settings.json` and never committed.
+- **TMDB token:** the *API Read Access Token* from <https://www.themoviedb.org/settings/api>. It's stored only in Studio's `settings.json` (see [Where files go](#where-files-go)) and never committed.
 - **Bitrate / Output folder:** defaults for new jobs.
 - **Remember the last output folder:** when ticked (the default), new jobs start in the folder you last used, even after closing and reopening the app. Untick it to always start at the *Output folder* above.
 - **Tools:** shows whether Python, ffmpeg, RunAsDate and the license were found. **Download missing tools** fetches Python and ffmpeg again.
@@ -229,7 +244,7 @@ Builds an installable **CIA** from the finished moflex, so the film shows up on 
 | **Stop** | Ends the running job and deletes its temporary files. Its status becomes **Stopped**, and Start runs it again from the beginning. |
 
 - Double-click a **Done** job to open its folder in Explorer. Hover over a job to see its source, output, and any error.
-- **The queue is saved all the time** (`app\queue.json`). If the app, Windows or the power dies mid-job, reopen the app: the interrupted job is back to Pending and the finished ones stay done. Click Start to carry on.
+- **The queue is saved all the time** (`queue.json`). If the app, the computer or the power dies mid-job, reopen the app: the interrupted job is back to Pending and the finished ones stay done. Click Start to carry on.
 - **A crash never leaves anything running.** ffmpeg and the encoder are tied to the app and end with it. Leftover temporary files are deleted the next time the app starts.
 - **Status colors:** green is done, red is an error (hover for the reason), orange is stopped, interrupted or paused.
 - **Length check:** if the source's audio runs longer than its video (an interrupted 2D-to-3D conversion, for example), the extra audio is cut so it ends with the picture, and the job finishes as **Done - check log** with a warning saying how much was cut. A warning also appears when the video itself comes out more than 2 seconds shorter than the source says.
@@ -269,8 +284,12 @@ Editing an existing moflex takes a few seconds. Each new audio track takes about
 ## Where files go
 
 - **The finished moflex:** the Output folder, or next to the source. It's written under a temporary name and renamed only when complete, so a half-written file never shows up there.
-- **Temporary work:** `%TEMP%\moflex_studio_*`, holding the lossless AVI (several GB for a movie). It's deleted when the job finishes or is stopped, or at the next app start after a crash.
-- **Settings:** `app\settings.json`. **Queue:** `app\queue.json`. **Errors:** `app\error.log`.
+- **Temporary work:** the temp folder (`%TEMP%` on Windows), `moflex_studio_*`, holding the lossless AVI (several GB for a movie). It's deleted when the job finishes or is stopped, or at the next app start after a crash.
+- **Settings, queue, downloaded tools, logs:**
+  - Windows: in the app's own `app\` folder (`settings.json`, `queue.json`, `error.log`, `python\`, `bin\`).
+  - macOS: `~/Library/Application Support/Moflex Studio/`.
+  - Linux: `~/.local/share/moflex-studio/` (or `$XDG_DATA_HOME/moflex-studio`).
+  - **Settings → Open app folder** opens it.
 - **Updates:** downloaded into `app\update\`, which is removed once the new version is in place.
 
 ---
@@ -281,11 +300,14 @@ Editing an existing moflex takes a few seconds. Each new audio track takes about
 |---|---|
 | "Python / ffmpeg missing" | **Settings → Download missing tools**. You need internet access the first time. |
 | "the moflex encoder is already open" | Close the Moflex Encoder GUI (or a stuck in Task Manager). Only one encoder can run at a time. |
-| "3D output needs a side-by-side source" | The file looks 2D. Set **Video → Source layout** to HSBS or FSBS, or choose 2D output. |
+| "3D output needs a 3D source" | The file looks 2D. Set **Video → Source layout** to a side-by-side or over-under layout, or choose 2D output. |
+| macOS: "Moflex Studio can't be opened" / "is damaged" | Right-click → **Open**, or System Settings → Privacy & Security → **Open Anyway**. If it still says damaged: `xattr -dr com.apple.quarantine "/Applications/Moflex Studio.app"`. |
+| Linux: the AppImage won't start ("FUSE") | Install FUSE 2 (`sudo apt install libfuse2t64` on Ubuntu 24.04), or run it with `--appimage-extract-and-run`. |
+| Linux: "the Mobiclip encoder needs Wine" | `sudo apt install wine` (or your distribution's equivalent), or choose the open encoder in Settings. |
 | A subtitle stream shows "(image: needs OCR)" | It's PGS/VobSub. Convert it to `.srt` with an OCR tool and add the file instead. |
 | "subtitle N is ... bytes, over 1 MiB" | Split or clean the subtitle file. The player won't load a track over 1 MB. |
 | Search TMDB finds the wrong film | Search by its IMDb id (`tt0109040`, or paste the imdb.com link). |
-| Something odd happened | Check `app\error.log`. The app logs unexpected errors there instead of closing, and the log box under the queue shows the details of each job. |
+| Something odd happened | Check `error.log` (in the app folder: **Settings → Open app folder**). The app logs unexpected errors there instead of closing, and the log box under the queue shows the details of each job. |
 | SmartScreen blocks the exe | **More info → Run anyway**. Or right-click the zip → Properties → **Unblock** before unzipping. |
 | "The output would be about N GB, over the 4 GB..." | A 3DS SD card is FAT32 and can't hold a 4 GB file. Lower the bitrate, or drop audio tracks or video versions. |
 | "video version N is WxH but the main one is ..." | Every version must be encoded the same way. Use a video file (Studio encodes it to match) or a moflex made with the same 2D/3D output. |
@@ -367,36 +389,43 @@ The job format is documented at the top of `app\moflex_studio.py` (2D to 3D: `"c
 ## Folder layout
 
 ```
-Moflex Studio.exe        GUI (built from src\)
+gui\                     the window (Avalonia, C#): one app for Windows, macOS and Linux
 app\moflex_studio.py     backend
 app\tools\               shared SUPER MOFLEX helpers (copies; ./sync_tools.sh refreshes them from moflex-encoder)
 app\templates\           Moflex encoder one-job queue templates (2D, 3D)
-app\encoder\             Moflex encoder (portable copy)
+app\encoder\             Moflex encoder (portable copy; runs under Wine on macOS/Linux)
 app\RunAsDate.exe        runs the encoder with a 2022 clock
 app\User_CTR.lic         the encoder license
-app\python\  app\bin\    downloaded on first run (not in git)
-app\settings.json        your settings + TMDB token (not in git)
-app\queue.json           the saved queue (not in git)
-app\update\              only while an update is being installed
-src\                     MoflexStudio.cs, build.bat, icon.ico
+src\icon.ico             the app icon
 docs\                    screenshots for this README
+package.sh               builds all four downloads into dist\
 release.sh               publishes a new version (see below)
 ```
 
-## Building the exe
+In a download, the backend sits beside the app: `Moflex Studio\app\` (Windows), `Moflex Studio.app/Contents/MacOS/app/` (macOS), `usr/bin/app/` inside the AppImage.
 
-On Windows, run `src\build.bat`. It uses the `csc.exe` that ships with Windows (.NET Framework 4.x, C# 5), so there's nothing to install, and it writes `Moflex Studio.exe` next to `app\`.
+## Building
+
+On a Mac with the [.NET 10 SDK](https://dotnet.microsoft.com/download) and `mksquashfs` (`brew install squashfs`), `./package.sh` builds every download into `dist/` from the current commit:
+`Moflex.Studio.zip` (Windows, one self-contained exe), `Moflex.Studio-macos-arm64.zip` and `-macos-x64.zip` (the .app, ad-hoc signed), and `Moflex.Studio-x86_64.AppImage`.
+
+To run it while developing: `cd gui && dotnet run` (it finds `app/` above it).
 
 ## Releasing an update
 
-The app checks `https://www.clownsec.com/studio/latest.txt` (two lines: the version, then the MD5 of the zip) and downloads `Moflex.Studio.zip` beside it. That folder isn't linked from anywhere; only the app knows it.
+The app checks `https://www.clownsec.com/studio/` for its system's version file and downloads its package beside it:
 
-1. Raise `AppVersion` near the top of `src\MoflexStudio.cs` (e.g. `"1.4"`).
-2. Build the exe (`src\build.bat`) and commit everything, the new `Moflex Studio.exe` included.
-3. `./release.sh 1.4 notes.md`
-   - Checks that the tag matches `AppVersion` and that the working tree is clean.
-   - Makes `Moflex.Studio.zip` from the commit (`git archive`, the same layout as every release).
-   - Uploads the zip to the server first and `latest.txt` last, so nobody is offered a version whose zip isn't there yet, then checks both downloads.
-   - Creates GitHub release `v1.4` with the zip and your notes.
+| | version file | package |
+|---|---|---|
+| Windows | `latest.txt` (version, md5) | `Moflex.Studio.zip` |
+| macOS | `latest-macos.txt` (version, md5 arm64, md5 x64) | `Moflex.Studio-macos-arm64.zip` / `-macos-x64.zip` |
+| Linux | `latest-linux.txt` (version, md5) | `Moflex.Studio-x86_64.AppImage` |
+
+1. Raise `AppVersion` in `gui/MainWindow.cs` (e.g. `"2.7"`) and commit.
+2. `./release.sh 2.7 notes.md`
+   - Checks the version and that the working tree is clean, and pushes.
+   - Runs `package.sh`.
+   - Uploads the packages first and the version files last, so nobody is offered a version whose files aren't there yet, and checks every download.
+   - Creates GitHub release `v2.7` with all four downloads and your notes.
 
 Running apps see the new version at their next start, or straight away with **Check for updates**.
