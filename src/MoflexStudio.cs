@@ -4,6 +4,8 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.Globalization;
 using System.IO;
 using System.IO.Compression;
@@ -459,7 +461,7 @@ namespace MoflexStudio
     class MainForm : Form
     {
         static readonly string[] VideoExt = { ".mkv", ".mp4", ".m4v", ".avi", ".mov", ".ts", ".m2ts", ".mts", ".webm", ".wmv", ".mpg", ".mpeg", ".flv", ".moflex" };
-        const string AppVersion = "2.3";
+        const string AppVersion = "2.4";
         // the staff-only update channel: the full bundle, unlinked on clownsec.com (latest.txt = version, md5 of the zip)
         const string UpdateBase = "https://www.clownsec.com/studio/";
         const string PyUrl = "https://www.python.org/ftp/python/3.11.9/python-3.11.9-embed-amd64.zip";
@@ -504,6 +506,10 @@ namespace MoflexStudio
         PictureBox picArt; Label lblArt; Button btnArtKeep;
         TextBox txtOutDir, txtOutName; Label lblAutoName; CheckBox chkSuper, chkOverwrite;
         CheckBox chkCarry, chkRememberOut;
+        const int TabCia = 5, TabSettings = 6;
+        // CIA tab: "" = the automatic icon / banner (drawn from the poster and title), else the chosen image
+        CheckBox chkCia, chkCiaOnly; TextBox txtCiaShort, txtCiaLong, txtCiaPub; PictureBox picCiaIcon, picCiaBanner; Label lblCiaId;
+        string ciaIconFile = "", ciaBannerFile = "";
         TextBox txtToken, txtDefOut; NumericUpDown numDefBitrate; Label lblTools; Button btnDownload; ComboBox cmbEncoder;
         Button btnUpdate; Label lblVersion; string updateVer, updateMd5;
         Button btnAdd, btnClear, btnCancelEdit; Label lblEditing;
@@ -579,8 +585,8 @@ namespace MoflexStudio
 
             tabs = Add(this, new TabControl { Left = 8, Top = 56, Width = 608, Height = 444 });
             var tVideo = new TabPage("Video"); var tAudio = new TabPage("Audio"); var tSubs = new TabPage("Subtitles");
-            var tInfo = new TabPage("Info + poster"); var tOut = new TabPage("Output"); var tSet = new TabPage("Settings");
-            tabs.TabPages.AddRange(new[] { tVideo, tAudio, tSubs, tInfo, tOut, tSet });
+            var tInfo = new TabPage("Info + poster"); var tOut = new TabPage("Output"); var tCia = new TabPage("CIA"); var tSet = new TabPage("Settings");
+            tabs.TabPages.AddRange(new[] { tVideo, tAudio, tSubs, tInfo, tOut, tCia, tSet });
 
             // ---- Video
             L(tVideo, "Source layout", 10, 14, 100);
@@ -774,7 +780,7 @@ namespace MoflexStudio
             };
             bNone.Click += delegate { SetArt("none", null); };
             btnArtKeep.Click += async delegate { await ShowOriginalArt(); };
-            foreach (var c in new Control[] { txtTitle, txtEpTitle, txtYear }) c.TextChanged += delegate { UpdateAutoName(); };
+            foreach (var c in new Control[] { txtTitle, txtEpTitle, txtYear }) c.TextChanged += delegate { UpdateAutoName(); if (tabs.SelectedIndex == TabCia) UpdateCiaPreview(); };
             numS.ValueChanged += delegate { UpdateAutoName(); }; numE.ValueChanged += delegate { UpdateAutoName(); };
 
             // ---- Output
@@ -792,6 +798,38 @@ namespace MoflexStudio
             bOut.Click += delegate { var p = PickFolder(txtOutDir.Text); if (p != null) txtOutDir.Text = p; };
             txtOutName.TextChanged += delegate { UpdateAutoName(); };
             chkSuper.CheckedChanged += delegate { UpdateAutoName(); };
+
+            // ---- CIA
+            chkCia = Add(tCia, new CheckBox { Text = "Also build a CIA when the moflex is done (installs to the HOME Menu with FBI)", Left = 10, Top = 10, Width = 572 });
+            Note(tCia, "The CIA plays the film in the 3DS's own video player; CLOWNSEC Player can also open it in place. Built by VidInjector9002-CLI (downloaded the first time).", 28, 32, 554, 32);
+            chkCiaOnly = Add(tCia, new CheckBox { Text = "CIA only: don't make a new moflex (for a moflex that is already finished)", Left = 10, Top = 66, Width = 572 });
+            L(tCia, "Name", 10, 96, 84); txtCiaShort = Add(tCia, new TextBox { Left = 96, Top = 96, Width = 300 });
+            L(tCia, "Long name", 10, 124, 84); txtCiaLong = Add(tCia, new TextBox { Left = 96, Top = 124, Width = 300 });
+            L(tCia, "Publisher", 10, 152, 84); txtCiaPub = Add(tCia, new TextBox { Left = 96, Top = 152, Width = 300, Text = "Moflex Studio" });
+            Note(tCia, "Empty name = the title from Info + poster; empty long name = the title and year (an episode: S01E02 and its title).", 96, 178, 486, 32);
+            L(tCia, "Icon", 10, 220, 84);
+            picCiaIcon = Add(tCia, new PictureBox { Left = 96, Top = 220, Width = 96, Height = 96, BorderStyle = BorderStyle.FixedSingle, SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.FromArgb(40, 40, 40) });
+            var bIcon = Add(tCia, new Button { Text = "Image...", Left = 96, Top = 322, Width = 64 });
+            var bIconAuto = Add(tCia, new Button { Text = "Auto", Left = 164, Top = 322, Width = 64 });
+            L(tCia, "Banner", 250, 220, 56);
+            picCiaBanner = Add(tCia, new PictureBox { Left = 310, Top = 220, Width = 202, Height = 122, BorderStyle = BorderStyle.FixedSingle, SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.FromArgb(40, 40, 40) });
+            var bBanner = Add(tCia, new Button { Text = "Image...", Left = 310, Top = 348, Width = 64 });
+            var bBannerAuto = Add(tCia, new Button { Text = "Auto", Left = 378, Top = 348, Width = 64 });
+            Note(tCia, "Auto = drawn from the poster and title on Info + poster. Your own images are cropped to fill (icon 48x48, banner 200x120).", 10, 374, 572, 18);
+            lblCiaId = Note(tCia, "", 10, 394, 572, 18);
+            Func<string, string> pickImg = title => {
+                using (var d = new OpenFileDialog { Title = title, Filter = "Images|*.png;*.jpg;*.jpeg;*.bmp;*.gif|All files|*.*" })
+                    return d.ShowDialog() == DialogResult.OK ? d.FileName : null;
+            };
+            bIcon.Click += delegate { var f = pickImg("CIA icon (square, shown at 48x48)"); if (f != null) { ciaIconFile = f; UpdateCiaPreview(); } };
+            bBanner.Click += delegate { var f = pickImg("CIA banner (shown at 200x120)"); if (f != null) { ciaBannerFile = f; UpdateCiaPreview(); } };
+            bIconAuto.Click += delegate { ciaIconFile = ""; UpdateCiaPreview(); };
+            bBannerAuto.Click += delegate { ciaBannerFile = ""; UpdateCiaPreview(); };
+            foreach (var c in new Control[] { txtCiaShort, txtCiaLong }) c.TextChanged += delegate { UpdateCiaPreview(); };
+            chkCiaOnly.CheckedChanged += delegate { if (chkCiaOnly.Checked) chkCia.Checked = true; };
+            chkCia.CheckedChanged += delegate { if (!chkCia.Checked) chkCiaOnly.Checked = false; };
+            tabs.SelectedIndexChanged += delegate { if (tabs.SelectedIndex == TabCia) UpdateCiaPreview(); };
+            picArt.LoadCompleted += delegate { if (tabs.SelectedIndex == TabCia) UpdateCiaPreview(); };
 
             // ---- Settings
             L(tSet, "TMDB token", 10, 14, 96);
@@ -1070,7 +1108,7 @@ namespace MoflexStudio
             UpdateToolsLabel();
             toolsReady = py && ff;
             btnAdd.Enabled = btnStart.Enabled = btnOpen.Enabled = toolsReady && !queueActive;
-            if (!toolsReady) { SetStatus("Python / ffmpeg missing: Settings > Download missing tools."); tabs.SelectedIndex = 5; }
+            if (!toolsReady) { SetStatus("Python / ffmpeg missing: Settings > Download missing tools."); tabs.SelectedIndex = TabSettings; }
             else if (lblStatus.Text == "" || lblStatus.Text.StartsWith("Tools")) SetStatus("Ready. " + (File.Exists(enc) ? "" : "(Mobiclip encoder missing: only moflex editing works.)"));
         }
 
@@ -1371,6 +1409,7 @@ namespace MoflexStudio
             job["output_dir"] = DefaultOutDir();
             job["output_name"] = "";
             job["overwrite"] = false;
+            job["cia"] = new Dict { { "enabled", false } };
             return job;
         }
 
@@ -1551,7 +1590,15 @@ namespace MoflexStudio
             chkSuper.Checked = !J.Has(job, "super") || J.B(J.G(job, "super"));
             chkOverwrite.Checked = J.B(J.G(job, "overwrite"));
             chkOverwrite.Enabled = kind != "video";
-            UpdateVideoNote(); UpdateAutoName();
+            var cia = J.G(job, "cia");
+            chkCia.Checked = J.B(J.G(cia, "enabled"));
+            chkCiaOnly.Enabled = kind != "video";                       // a video file has no moflex to pack yet
+            chkCiaOnly.Checked = chkCiaOnly.Enabled && J.B(J.G(cia, "only"));
+            txtCiaShort.Text = J.S(J.G(cia, "short")); txtCiaLong.Text = J.S(J.G(cia, "long"));
+            txtCiaPub.Text = J.Has(cia, "publisher") ? J.S(J.G(cia, "publisher")) : "Moflex Studio";
+            ciaIconFile = J.B(J.G(cia, "icon_auto")) ? "" : J.S(J.G(cia, "icon"));
+            ciaBannerFile = J.B(J.G(cia, "banner_auto")) ? "" : J.S(J.G(cia, "banner"));
+            UpdateVideoNote(); UpdateAutoName(); UpdateCiaPreview();
         }
 
         static string LayoutName(string d) { return d == "fsbs" ? "full SBS" : d == "hsbs" ? "half SBS" : d == "2d" ? "2D" : d; }
@@ -2054,6 +2101,160 @@ namespace MoflexStudio
             catch (Exception ex) { SetStatus("TMDB: " + ex.Message); }
         }
 
+        // ============================================================ CIA (VidInjector9002-CLI builds it; see build_cia)
+        string CiaTitle() { return txtTitle.Text.Trim() != "" ? txtTitle.Text.Trim() : Path.GetFileNameWithoutExtension(J.S(J.G(probe, "path"))); }
+        string CiaShort() { return txtCiaShort.Text.Trim() != "" ? txtCiaShort.Text.Trim() : CiaTitle(); }
+        string CiaLong()
+        {
+            if (txtCiaLong.Text.Trim() != "") return txtCiaLong.Text.Trim();
+            if (cmbKind.SelectedIndex == 1 && (numS.Value > 0 || numE.Value > 0))
+                return string.Format("S{0:00}E{1:00} {2}", numS.Value, numE.Value, txtEpTitle.Text.Trim()).Trim();
+            return txtYear.Text.Trim() != "" ? CiaTitle() + " (" + txtYear.Text.Trim() + ")" : CiaTitle();
+        }
+        // the app's unique ID (C0000-EFFFF, the range VidInjector keeps clear of other titles) and product code,
+        // from the names: building the same film again installs over its old CIA instead of beside it
+        static uint CiaHash(string s)
+        {
+            uint h = 2166136261; foreach (char ch in s.ToLowerInvariant()) { h ^= ch; h *= 16777619; } return h;
+        }
+        string CiaUniqueId() { return (0xC0000 + CiaHash(CiaShort() + "|" + CiaLong()) % 0x30000).ToString("X5"); }
+        string CiaProductCode()
+        {
+            const string a = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; uint h = CiaHash("pc|" + CiaShort() + "|" + CiaLong());
+            var sb = new StringBuilder("M"); for (int i = 0; i < 3; i++) { sb.Append(a[(int)(h % 32)]); h /= 32; } return sb.ToString();
+        }
+        // the banner's second line: the year or episode, not the title again
+        string CiaSub()
+        {
+            string sh = CiaShort(), lg = CiaLong();
+            if (lg == sh) return "";
+            if (lg.StartsWith(sh, StringComparison.OrdinalIgnoreCase)) return lg.Substring(sh.Length).Trim().Trim('(', ')', '-', ':').Trim();
+            return lg;
+        }
+        Image CiaPoster() { return currentArtMode == "none" ? null : picArt.Image; }
+
+        void UpdateCiaPreview()
+        {
+            if (picCiaIcon == null) return;
+            Image ic = null, bn = null;
+            try { ic = ciaIconFile != "" ? CiaCrop(ciaIconFile, 48, 48) : CiaAutoIcon(CiaPoster(), CiaShort()); } catch { }
+            try { bn = ciaBannerFile != "" ? CiaCrop(ciaBannerFile, 200, 120) : CiaAutoBanner(CiaPoster(), CiaShort(), CiaSub()); } catch { }
+            var o1 = picCiaIcon.Image; picCiaIcon.Image = ic; if (o1 != null) o1.Dispose();
+            var o2 = picCiaBanner.Image; picCiaBanner.Image = bn; if (o2 != null) o2.Dispose();
+            lblCiaId.Text = probe == null ? "" : "Title ID 00040000000" + CiaUniqueId() + "00 (from the names: building it again updates the same app)";
+        }
+
+        // the job's "cia": the images saved under app\cia_art (the queue outlives the editor)
+        Dict CiaJob()
+        {
+            string dir = Path.Combine(appDir, "cia_art"); Directory.CreateDirectory(dir);
+            string id = Guid.NewGuid().ToString("N").Substring(0, 12);
+            string icon = ciaIconFile, banner = ciaBannerFile;
+            if (icon != "" && !File.Exists(icon)) throw new Exception("the icon image is gone: " + icon);
+            if (banner != "" && !File.Exists(banner)) throw new Exception("the banner image is gone: " + banner);
+            if (icon == "") { icon = Path.Combine(dir, id + "_icon.png"); using (var b = CiaAutoIcon(CiaPoster(), CiaShort())) b.Save(icon, ImageFormat.Png); }
+            if (banner == "") { banner = Path.Combine(dir, id + "_banner.png"); using (var b = CiaAutoBanner(CiaPoster(), CiaShort(), CiaSub())) b.Save(banner, ImageFormat.Png); }
+            return new Dict {
+                { "enabled", true }, { "short", txtCiaShort.Text.Trim() }, { "long", txtCiaLong.Text.Trim() }, { "publisher", txtCiaPub.Text.Trim() },
+                { "icon", icon }, { "banner", banner }, { "icon_auto", ciaIconFile == "" }, { "banner_auto", ciaBannerFile == "" },
+                { "unique_id", CiaUniqueId() }, { "product_code", CiaProductCode() }, { "only", chkCiaOnly.Checked && chkCiaOnly.Enabled } };
+        }
+
+        static Bitmap CiaCrop(string file, int w, int h)
+        {
+            using (var fs = File.OpenRead(file)) using (var im = Image.FromStream(fs))
+            {
+                var b = new Bitmap(w, h);
+                using (var g = Graphics.FromImage(b)) { g.InterpolationMode = InterpolationMode.HighQualityBicubic; DrawCover(g, im, new Rectangle(0, 0, w, h), 0.5f); }
+                return b;
+            }
+        }
+        // draws img to fill r, cropping the overflow; fy = which part of a too-tall image stays (0 top, 0.5 middle)
+        static void DrawCover(Graphics g, Image img, Rectangle r, float fy)
+        {
+            float s = Math.Max((float)r.Width / img.Width, (float)r.Height / img.Height);
+            float w = img.Width * s, h = img.Height * s;
+            g.DrawImage(img, r.X + (r.Width - w) / 2, r.Y + (r.Height - h) * fy, w, h);
+        }
+        static Color CiaHue(string t)
+        {
+            float hue = CiaHash(t ?? "") % 360;   // a colour of its own per title, dark enough for white text
+            return FromHsv(hue, 0.65f, 0.42f);
+        }
+        static Color FromHsv(float h, float s, float v)
+        {
+            float c = v * s, x = c * (1 - Math.Abs(h / 60 % 2 - 1)), m = v - c; float r = 0, g = 0, b = 0;
+            if (h < 60) { r = c; g = x; } else if (h < 120) { r = x; g = c; } else if (h < 180) { g = c; b = x; }
+            else if (h < 240) { g = x; b = c; } else if (h < 300) { r = x; b = c; } else { r = c; b = x; }
+            return Color.FromArgb((int)((r + m) * 255), (int)((g + m) * 255), (int)((b + m) * 255));
+        }
+        static Bitmap CiaAutoIcon(Image poster, string title)
+        {
+            var b = new Bitmap(48, 48);
+            using (var g = Graphics.FromImage(b))
+            {
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic; g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+                if (poster != null) { DrawCover(g, poster, new Rectangle(0, 0, 48, 48), 0.3f); return b; }   // a poster's upper part: faces, the title
+                Color c = CiaHue(title);
+                using (var br = new LinearGradientBrush(new Rectangle(0, 0, 48, 48), ControlPaint.Light(c, 0.3f), ControlPaint.Dark(c, 0.3f), 90f)) g.FillRectangle(br, 0, 0, 48, 48);
+                string ini = string.Concat((title ?? "").Split(new[] { ' ', '-', ':', '_', '.' }, StringSplitOptions.RemoveEmptyEntries)
+                    .Where(w => char.IsLetterOrDigit(w[0]) && !new[] { "the", "a", "an", "of", "and" }.Contains(w.ToLowerInvariant())).Take(2).Select(w => char.ToUpperInvariant(w[0])));
+                if (ini == "") ini = "\u25B6";
+                using (var f = new Font("Segoe UI", ini.Length > 1 ? 17f : 22f, FontStyle.Bold, GraphicsUnit.Pixel))
+                using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+                    g.DrawString(ini, f, Brushes.White, new RectangleF(0, 1, 48, 48), sf);
+            }
+            return b;
+        }
+        static Bitmap CiaAutoBanner(Image poster, string title, string sub)
+        {
+            const int W = 200, H = 120;
+            var b = new Bitmap(W, H);
+            using (var g = Graphics.FromImage(b))
+            {
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic; g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+                int tx = 10;
+                if (poster != null)
+                {
+                    DrawCover(g, poster, new Rectangle(0, 0, W, H), 0.3f);                  // the poster, dimmed, behind
+                    using (var dim = new SolidBrush(Color.FromArgb(175, 0, 0, 0))) g.FillRectangle(dim, 0, 0, W, H);
+                    float s = Math.Min(80f / poster.Width, (float)(H - 12) / poster.Height);   // and whole on the left
+                    int pw = (int)(poster.Width * s), ph = (int)(poster.Height * s);
+                    g.DrawImage(poster, 6, (H - ph) / 2, pw, ph);
+                    tx = 6 + pw + 8;
+                }
+                else
+                {
+                    Color c = CiaHue(title);
+                    using (var br = new LinearGradientBrush(new Rectangle(0, 0, W, H), ControlPaint.Light(c, 0.2f), ControlPaint.Dark(c, 0.5f), 60f)) g.FillRectangle(br, 0, 0, W, H);
+                }
+                var area = new RectangleF(tx, 6, W - tx - 6, H - 12);
+                string t = title ?? "";
+                // the largest bold size (17..9 px) whose wrapped title still leaves room for the second line
+                using (var fs = new Font("Segoe UI", 10f, GraphicsUnit.Pixel))
+                using (var sf = new StringFormat { Trimming = StringTrimming.EllipsisWord })
+                {
+                    float subH = sub != "" ? g.MeasureString(sub, fs, (int)area.Width, sf).Height + 2 : 0;
+                    Font ft = null; SizeF ts = SizeF.Empty;
+                    for (float px = 17f; px >= 9f; px -= 1f)
+                    {
+                        if (ft != null) ft.Dispose();
+                        ft = new Font("Segoe UI", px, FontStyle.Bold, GraphicsUnit.Pixel);
+                        ts = g.MeasureString(t, ft, (int)area.Width, sf);
+                        if (ts.Height + subH <= area.Height) break;
+                    }
+                    float y = area.Y + Math.Max(0, (area.Height - ts.Height - subH) / 2);
+                    g.DrawString(t, ft, Brushes.White, new RectangleF(area.X, y, area.Width, Math.Min(ts.Height, area.Height - subH)), sf);
+                    if (sub != "") using (var gr = new SolidBrush(Color.FromArgb(205, 205, 205)))
+                        g.DrawString(sub, fs, gr, new RectangleF(area.X, y + ts.Height + 2, area.Width, subH), sf);
+                    ft.Dispose();
+                }
+            }
+            return b;
+        }
+
         void SetArt(string mode, string value)
         {
             currentArtMode = mode;
@@ -2076,6 +2277,7 @@ namespace MoflexStudio
                 catch { }
             }
             else if (mode == "keep") lblArt.Text = "The poster the file already has.";
+            if (tabs.SelectedIndex == TabCia) UpdateCiaPreview();
         }
 
         async Task ShowOriginalArt()
@@ -2088,6 +2290,7 @@ namespace MoflexStudio
                 await Backend.Call("export-art", J.S(J.G(probe, "path")), png);
                 using (var fs = File.OpenRead(png)) using (var im = Image.FromStream(fs)) picArt.Image = new Bitmap(im);
                 File.Delete(png);
+                if (tabs.SelectedIndex == TabCia) UpdateCiaPreview();
             }
             catch (Exception ex) { lblArt.Text += " (preview failed: " + ex.Message + ")"; }
         }
@@ -2146,7 +2349,7 @@ namespace MoflexStudio
             btnAdd.Text = "Add to queue"; btnCancelEdit.Visible = false; lblEditing.Text = "";
             chkConv3d.Checked = false; chkKeepSbs.Checked = false; conv3dOver.Clear(); SelectItem(cmbTpl, "best");
             UpdateVideoNote(); UpdateAutoName();
-            if (tabs.SelectedIndex == 5 && toolsReady) tabs.SelectedIndex = 0;
+            if (tabs.SelectedIndex == TabSettings && toolsReady) tabs.SelectedIndex = 0;
         }
 
         Dict BuildJob(out string error)
@@ -2162,7 +2365,7 @@ namespace MoflexStudio
             job["bitrate"] = (int)numBitrate.Value;
             job["encoder"] = EncoderChoice();
             if (kind == "video" && job["encoder"].ToString() == "open" && !File.Exists(OpenEncPath()))
-            { error = "The open encoder isn't installed: Settings > Download missing tools (or choose Mobiclip)."; tabs.SelectedIndex = 5; return null; }
+            { error = "The open encoder isn't installed: Settings > Download missing tools (or choose Mobiclip)."; tabs.SelectedIndex = TabSettings; return null; }
             if (kind == "video" && rad3D.Checked)
             {
                 string lay = (string)job["source_type"];
@@ -2215,6 +2418,12 @@ namespace MoflexStudio
             job["output_dir"] = txtOutDir.Text.Trim();
             job["output_name"] = txtOutName.Text.Trim();
             job["overwrite"] = chkOverwrite.Checked;
+            job["cia"] = new Dict { { "enabled", false } };
+            if (chkCia.Checked)
+            {
+                try { job["cia"] = CiaJob(); }
+                catch (Exception ex) { error = "CIA: " + ex.Message; tabs.SelectedIndex = TabCia; return null; }
+            }
             if (job["output_dir"] as string != "" && !Directory.Exists((string)job["output_dir"]))
             {
                 try { Directory.CreateDirectory((string)job["output_dir"]); }
@@ -2567,7 +2776,7 @@ namespace MoflexStudio
             return null;
         }
 
-        static string StageShort(string s) { return s == "iw3" ? "2D\u21923D" : s == "avi" ? "AVI" : s == "moflex" ? "Encoding" : s == "super" ? "Building" : s; }
+        static string StageShort(string s) { return s == "iw3" ? "2D\u21923D" : s == "avi" ? "AVI" : s == "moflex" ? "Encoding" : s == "super" ? "Building" : s == "cia" ? "CIA" : s; }
 
         // ============================================================ 2D -> 3D (iw3)
         string TplName() { var it = cmbTpl.SelectedItem as Item; return it == null ? "best" : (string)it.Tag; }

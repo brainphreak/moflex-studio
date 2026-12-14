@@ -192,6 +192,17 @@ With **2D → 3D (iw3)** ticked, a 2D film becomes a real 3D moflex. [iw3](https
 
 If you set a poster, a `.jpg` copy of it is saved next to the moflex.
 
+### CIA
+
+Builds an installable **CIA** from the finished moflex, so the film shows up on the HOME Menu with its own icon and banner (install it with FBI). The CIA plays in the 3DS's own video player, and CLOWNSEC Player can open it in place too. Studio uses [VidInjector9002-CLI](https://github.com/FoofooTheGuy/VidInjector9000) by FoofooTheGuy, downloaded from its GitHub release the first time you build a CIA (into `app\bin\vidinjector`).
+
+- **Also build a CIA when the moflex is done:** off by default. The `.cia` is saved next to the moflex, with the same name.
+- **CIA only:** for a moflex that is already finished. Studio doesn't make a new moflex; it just packs the one you opened. The `.cia` goes next to it, or into the Output tab's folder if one is set.
+- **Name / Long name / Publisher:** the names shown on the HOME Menu. Leave Name and Long name empty to use the title and year from *Info + poster* (an episode: `S01E02` and its title), or the file's own info.
+- **Icon and banner:** the previews show exactly what goes into the CIA. **Auto** draws them for you: the poster and title when there is a poster, or a coloured tile with the title (and its initials on the icon) when there isn't. **Image...** uses your own picture instead, cropped to fill (icon 48x48, banner 200x120).
+- **Title ID:** worked out from the names, so building the same film again installs over the old CIA instead of beside it.
+- **What goes in:** the video with its main audio track. A SUPER MOFLEX's extras (other audio tracks, subtitles, versions, info) stay in the `.moflex`, because Nintendo's video player stops about 2 seconds before the end of a file that has them. A CIA built around CLOWNSEC Player, which keeps everything, is planned.
+
 ### Settings
 
 ![Settings tab](docs/tab-settings.png)
@@ -233,7 +244,7 @@ For a video file:
 | **2/3 Encoding** |  2 passes | estimate (the encoder reports nothing until it's done) |
 | **3/3 Building** | Audio normalize and convert, subtitles, poster, info, trailer | per step |
 
-Each other version made from a video file adds its own **AVI** and **Encoding** stages before Building, so a film with a B&W version shows 1/5 to 5/5. A moflex input only goes through **Building** (plus those stages if you add a version from a video file).
+Each other version made from a video file adds its own **AVI** and **Encoding** stages before Building, so a film with a B&W version shows 1/5 to 5/5. A moflex input only goes through **Building** (plus those stages if you add a version from a video file). With **Also build a CIA** ticked, a last **CIA** stage packs the finished moflex (a few seconds to a minute).
 
 During the encode, the moflex encoder starts hidden in the system tray. Click its tray icon to watch it if you like. Don't close it, because that ends the encode.
 

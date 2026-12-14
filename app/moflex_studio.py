@@ -1106,7 +1106,7 @@ IW3_GETPIP_URL = 'https://bootstrap.pypa.io/get-pip.py'
 IW3_SRC_URL = 'https://codeload.github.com/nagadomi/nunif/zip/refs/heads/master'
 IW3_HOME = os.path.join(HERE, 'iw3')
 
-def _fetch(url, dest, what):
+def _fetch(url, dest, what, stage='iw3-install'):
     import urllib.request
     req = urllib.request.Request(url, headers={'User-Agent': 'moflex-studio'})
     with urllib.request.urlopen(req, timeout=120) as r, open(dest, 'wb') as o:
@@ -1118,7 +1118,7 @@ def _fetch(url, dest, what):
             o.write(b); done += len(b)
             if total and time.time() - last > 0.5:
                 last = time.time()
-                emit('progress', stage='iw3-install', pct=round(done / total * 100, 1), text=what)
+                emit('progress', stage=stage, pct=round(done / total * 100, 1), text=what)
 
 def _run_logged(cmd, cwd, env, what):
     p = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -2361,6 +2361,106 @@ def encode_versions(job, work, is3d, first_stage, total):
     job['_alt_moflex'] = out
     return i
 
+# ---- CIA: the finished moflex as an installable HOME Menu app (Nintendo's own video player, which the
+# CLOWNSEC Player also opens in place). Built by FoofooTheGuy's VidInjector9002-CLI, fetched from its
+# GitHub release the first time it's needed (not shipped with Studio).
+VIDINJ_VER = 'v3.5.1'
+VIDINJ_URL = f'https://github.com/FoofooTheGuy/VidInjector9000/releases/download/{VIDINJ_VER}/Windows.zip'
+VIDINJ_EXE = os.path.join(HERE, 'bin', 'vidinjector', 'VidInjector9002-CLI.exe')
+
+def vidinjector():
+    if os.path.exists(VIDINJ_EXE):
+        return VIDINJ_EXE
+    import zipfile
+    os.makedirs(os.path.dirname(VIDINJ_EXE), exist_ok=True)
+    z = VIDINJ_EXE + '.zip'
+    log(f'downloading VidInjector9002-CLI {VIDINJ_VER} (first CIA only)', 'cia')
+    _fetch(VIDINJ_URL, z, 'VidInjector9002-CLI', stage='cia')
+    with zipfile.ZipFile(z) as zf:
+        name = next((n for n in zf.namelist() if n.endswith('/VidInjector9002-CLI.exe')), None)
+        if not name:
+            raise RuntimeError('VidInjector9002-CLI.exe is not in the VidInjector download')
+        with zf.open(name) as i, open(VIDINJ_EXE + '.part', 'wb') as o:
+            shutil.copyfileobj(i, o)
+    os.replace(VIDINJ_EXE + '.part', VIDINJ_EXE)
+    os.remove(z)
+    return VIDINJ_EXE
+
+def _vi9p_text(v):
+    """a value for the .vi9p file: one line, no control characters (0x1F delimits values)"""
+    return re.sub(r'[\x00-\x1f]+', ' ', '' if v is None else str(v)).strip()
+
+def cia_names(job, final):
+    """(short name, long name) for the HOME Menu: the CIA tab's, or else from the file's info"""
+    c = job.get('cia') or {}
+    md = job.get('metadata') or {}
+    title = md.get('title') or os.path.splitext(os.path.basename(final))[0]
+    se = md.get('season_episode')
+    if se and len(se) == 2:
+        auto_long = f"S{int(se[0]):02d}E{int(se[1]):02d} {md.get('eptitle') or ''}".strip()
+    else:
+        auto_long = f"{title} ({md['year']})" if md.get('year') else title
+    return ((_vi9p_text(c.get('short')) or _vi9p_text(title))[:64],
+            (_vi9p_text(c.get('long')) or _vi9p_text(auto_long))[:128])
+
+def build_cia(job, final, work, outdir=None):
+    c = job['cia']
+    for k in ('icon', 'banner'):
+        if not c.get(k) or not os.path.exists(c[k]):
+            raise RuntimeError(f'the CIA {k} image is missing: {c.get(k) or "(none)"}')
+    exe = vidinjector()
+    short, long_ = cia_names(job, final)
+    d = os.path.join(work, 'cia')
+    os.makedirs(os.path.join(d, 'VidInjector9000Resources'), exist_ok=True)   # its temp folder goes in here
+    vi9p = os.path.join(d, 'movie.vi9p')
+
+    def cli(*args):
+        r = subprocess.run([exe] + list(args), cwd=d, capture_output=True, text=True, encoding='utf-8',
+                           errors='replace', creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        out = (r.stdout or '') + (r.stderr or '')
+        for line in out.splitlines():
+            if line.strip():
+                log(line.strip(), 'cia')
+        if 'Bad value' in out:                            # it carries on with a default: a bug here, say so
+            warn(job, 'VidInjector rejected a setting: ' + ' '.join(l.strip() for l in out.splitlines() if 'must be' in l))
+        if r.returncode != 0:
+            bad = [l for l in out.splitlines() if 'rror' in l]
+            raise RuntimeError(f'VidInjector failed ({r.returncode})' + (': ' + bad[-1].strip() if bad else ''))
+
+    # Nintendo's video player stalls ~2 s before the end of a moflex that has a SUPER MOFLEX trailer
+    # (tested 2026-12-13: same file with the trailer cut off plays to the end), so the CIA gets the video alone
+    movie = os.path.abspath(final)
+    if read_trailer(final)['base'] < os.path.getsize(final):
+        log('packing the video without the SUPER MOFLEX trailer (Nintendo\'s player stops near the end with it)', 'cia')
+        movie = blocks_only(final, os.path.join(d, 'movie.moflex'))
+    cli('-new', vi9p)
+    with open(vi9p, encoding='utf-8') as f:
+        text = f.read()
+    vals = {'STR:BANNER': c['banner'], 'STR:ICON': c['icon'], 'INT:ICONBORDER': int(c.get('icon_border') or 0),
+            'STR:SNAME': short, 'STR:LNAME': long_,
+            'STR:PUBLISHER': _vi9p_text(c.get('publisher') or 'Moflex Studio')[:64],
+            'STR:PTITLE(0)': long_, 'STR:MOFLEX(0)': movie, 'STR:MBANNER(0)': c['banner']}
+    for k, v in vals.items():
+        pat = re.compile('^' + re.escape(k) + '=\x1f[^\x1f]*\x1f', re.M)
+        if not pat.search(text):
+            raise RuntimeError(f'the VidInjector project has no {k} (a newer VidInjector?)')
+        val = _vi9p_text(v)
+        text = pat.sub(lambda m: f'{k}=\x1f{val}\x1f', text, count=1)
+    with open(vi9p, 'w', encoding='utf-8', newline='\n') as f:
+        f.write(text)
+    uid = str(c.get('unique_id') or 'C0000').upper()
+    if not re.fullmatch(r'[0-9A-F]{5}', uid) or not 0xC0000 <= int(uid, 16) <= 0xEFFFF:
+        raise RuntimeError(f'CIA unique ID {uid} is outside C0000-EFFFF')
+    code = re.sub(r'[^0-9A-Z]', '', str(c.get('product_code') or 'MFLX').upper())[:4].ljust(4, '0')
+    out = os.path.join(outdir or os.path.dirname(os.path.abspath(final)),
+                       os.path.splitext(os.path.basename(final))[0] + '.cia')
+    cli('-build_cia', vi9p, uid, 'moflex', code, out + '.part')
+    if not os.path.exists(out + '.part') or os.path.getsize(out + '.part') < os.path.getsize(movie):
+        raise RuntimeError('VidInjector did not write the CIA')
+    check_fat32(os.path.getsize(out + '.part'), 'The CIA')
+    os.replace(out + '.part', out)
+    return out
+
 def run_job(jobfile):
     with open(jobfile, encoding='utf-8-sig') as f:   # -sig: a job file saved with a BOM reads too
         job = json.load(f)
@@ -2369,11 +2469,27 @@ def run_job(jobfile):
     info = probe(src)
     kind = info['kind']
     want_super = job.get('super', True)
+    want_cia = bool((job.get('cia') or {}).get('enabled'))
     src_name = os.path.splitext(os.path.basename(src))[0]
     outdir = job.get('output_dir') or os.path.dirname(os.path.abspath(src))
     os.makedirs(outdir, exist_ok=True)
     work = tempfile.mkdtemp(prefix='moflex_studio_')
     try:
+        if want_cia and (job.get('cia') or {}).get('only'):
+            # a finished moflex as it is: only the CIA is made (beside it, or in the output folder)
+            if kind == 'video':
+                raise RuntimeError('"Only build the CIA" needs a moflex as the source, not a video file')
+            nfo = (info.get('moflex') or {}).get('nfo') or {}
+            if not (job.get('metadata') or {}).get('title') and nfo.get('title'):   # the names from the file's own info
+                md = nfo_meta(nfo, src)
+                md.update(title=nfo['title'], year=int(nfo['year']) if str(nfo.get('year', '')).isdigit() else 0)
+                job['metadata'] = md
+            emit('start', source=src, kind=kind, work=work, output='cia', stages=['cia'], duration=info['duration'])
+            emit('stage', stage='cia', index=1, total=1, text='Building the CIA (VidInjector)')
+            cia = build_cia(job, src, work, outdir=job.get('output_dir') or None)
+            emit('done', output=cia, size=os.path.getsize(cia), seconds=round(time.time() - t0, 1), cia=cia,
+                 warnings=job.get('_warnings') or [])
+            return
         if kind == 'video':
             if not info['video']:
                 raise RuntimeError('no video stream in the source')
@@ -2395,8 +2511,8 @@ def run_job(jobfile):
             check_audio_decodes(job, info, src)
             n_alt = len(versions_to_encode(job))
             per = ['moflex'] if use_open(job) else ['avi', 'moflex']     # the open encoder reads the source itself
-            total = 1 + len(per) * (1 + n_alt) + (1 if conv else 0)
-            stages = (['iw3'] if conv else []) + per + per * n_alt + ['super']
+            total = 1 + len(per) * (1 + n_alt) + (1 if conv else 0) + (1 if want_cia else 0)
+            stages = (['iw3'] if conv else []) + per + per * n_alt + ['super'] + (['cia'] if want_cia else [])
             emit('start', source=src, kind=kind, work=work, layout=layout, output=job['output'], stages=stages,
                  duration=info['duration'])
             pic, vinfo, base = None, info, 1
@@ -2442,13 +2558,14 @@ def run_job(jobfile):
         else:
             is3d = (job.get('output') or ('3d' if info['moflex']['is3d'] else '2d')).lower() == '3d'
             n_alt = len(versions_to_encode(job))
-            stages = ['avi', 'moflex'] * n_alt + ['super']
+            stages = ['avi', 'moflex'] * n_alt + ['super'] + (['cia'] if want_cia else [])
             emit('start', source=src, kind=kind, work=work, output='3d' if is3d else '2d', stages=stages,
                  duration=info['duration'])
             check_fat32(estimate_size(job, info), 'The output would be about')
             moflex_in, existing = src, read_trailer(src)
-            n_stage = encode_versions(job, work, is3d, 1, 1 + 2 * n_alt)
-        emit('stage', stage='super', index=n_stage, total=n_stage,
+            n_stage = encode_versions(job, work, is3d, 1, 1 + 2 * n_alt + (1 if want_cia else 0))
+        n_total = n_stage + (1 if want_cia else 0)
+        emit('stage', stage='super', index=n_stage, total=n_total,
              text='Building the SUPER MOFLEX' if want_super else 'Finishing the moflex')
         with quiet_tools('super'):
             out, poster_full = assemble(job, moflex_in, existing, work, src, is3d)
@@ -2485,7 +2602,12 @@ def run_job(jobfile):
                 keep = f'{stem} ({n}).mp4'
             shutil.move(sbs, keep)
             log(f'kept the 3D side-by-side video: {keep}', 'super')
-        emit('done', output=final, size=os.path.getsize(final), seconds=round(time.time() - t0, 1),
+        cia = None
+        if want_cia:
+            emit('stage', stage='cia', index=n_total, total=n_total, text='Building the CIA (VidInjector)')
+            cia = build_cia(job, final, work)
+            log(f'CIA: {cia}', 'cia')
+        emit('done', output=final, size=os.path.getsize(final), seconds=round(time.time() - t0, 1), cia=cia,
              warnings=job.get('_warnings') or [])
     finally:
         if not job.get('keep_work'):
