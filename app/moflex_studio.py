@@ -2403,24 +2403,79 @@ def cia_names(job, final):
     return ((_vi9p_text(c.get('short')) or _vi9p_text(title))[:64],
             (_vi9p_text(c.get('long')) or _vi9p_text(auto_long))[:128])
 
+def cia_player(job):
+    """which player the CIA opens in: 'clownsec' (the CLOWNSEC Player, Studio's default) or 'nintendo'.
+    A job saved before there was a choice was a Nintendo-player CIA."""
+    return 'clownsec' if (job.get('cia') or {}).get('player') == 'clownsec' else 'nintendo'
+
+def _cia_out(job, final, outdir):
+    c = job['cia']
+    stem = fat_clean(c['name']) if c.get('name') else os.path.splitext(os.path.basename(final))[0]
+    return os.path.join(outdir or os.path.dirname(os.path.abspath(final)), stem + '.cia')
+
+def _cia_ids(c):
+    uid = str(c.get('unique_id') or 'C0000').upper()
+    if not re.fullmatch(r'[0-9A-F]{5}', uid) or not 0xC0000 <= int(uid, 16) <= 0xEFFFF:
+        raise RuntimeError(f'CIA unique ID {uid} is outside C0000-EFFFF')
+    code = re.sub(r'[^0-9A-Z]', '', str(c.get('product_code') or 'MFLX').upper())[:4].ljust(4, '0')
+    return uid, code
+
+def _deliver_cia(local, out, at=85):
+    """the CIA built in the temp folder -> its folder, in one big copy (quick even on a network drive)"""
+    check_fat32(os.path.getsize(local), 'The CIA')
+    size = os.path.getsize(local)
+    log(f'copying the CIA ({size / 1024 ** 2:.0f} MB) to {os.path.dirname(out)}', 'cia')
+    with open(local, 'rb') as fi, open(out + '.part', 'wb') as fo:
+        done = 0; last = 0
+        while True:
+            b = fi.read(8 << 20)
+            if not b:
+                break
+            fo.write(b); done += len(b)
+            if time.time() - last > 0.5:
+                last = time.time()
+                emit('progress', stage='cia', pct=round(at + (100 - at) * done / size, 1), note='copying the CIA to its folder')
+    os.replace(out + '.part', out)
+    os.remove(local)
+    return out
+
 def build_cia(job, final, work, outdir=None):
     c = job['cia']
     for k in ('icon', 'banner'):
         if not c.get(k) or not os.path.exists(c[k]):
             raise RuntimeError(f'the CIA {k} image is missing: {c.get(k) or "(none)"}')
+    if cia_player(job) == 'clownsec':
+        return build_cia_clownsec(job, final, work, outdir)
     exe = vidinjector()
     short, long_ = cia_names(job, final)
     d = os.path.join(work, 'cia')
     os.makedirs(os.path.join(d, 'VidInjector9000Resources'), exist_ok=True)   # its temp folder goes in here
     vi9p = os.path.join(d, 'movie.vi9p')
 
-    def cli(*args):
-        r = subprocess.run([exe] + list(args), cwd=d, capture_output=True, text=True, encoding='utf-8',
-                           errors='replace', creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-        out = (r.stdout or '') + (r.stderr or '')
-        for line in out.splitlines():
-            if line.strip():
-                log(line.strip(), 'cia')
+    def cli(*args, pct=None):
+        # its messages go to the log as they come (a big film takes a while); pct = (from, to) to move the bar
+        p = subprocess.Popen([exe] + list(args), cwd=d, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                             encoding='utf-8', errors='replace', creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        lines, seen = [], [-1]
+        steps = ('Creating the file: romfs', 'Copying MoFlex', 'Creating the file: exefs/icon', 'Open the input file',
+                 'Populate the VFS... (RomFS)', 'Write CIA', 'Cleaning up')
+        for line in p.stdout:
+            line = line.strip()
+            if not line:
+                continue
+            lines.append(line)
+            log(line, 'cia')
+            if pct:
+                k = next((i for i, st in enumerate(steps) if line.startswith(st)), None)
+                if k is not None and k > seen[0]:                # forward only: some messages repeat
+                    seen[0] = k
+                    emit('progress', stage='cia', pct=round(pct[0] + (pct[1] - pct[0]) * (k + 1) / len(steps), 1),
+                         note='writing the CIA' if k >= 5 else 'preparing')
+        p.wait()
+
+        class R: pass
+        r = R(); r.returncode = p.returncode
+        out = '\n'.join(lines)
         if 'Bad value' in out:                            # it carries on with a default: a bug here, say so
             warn(job, 'VidInjector rejected a setting: ' + ' '.join(l.strip() for l in out.splitlines() if 'must be' in l))
         if r.returncode != 0:
@@ -2472,18 +2527,170 @@ def build_cia(job, final, work, outdir=None):
         text = pat.sub(lambda m: f'{k}=\x1f{val}\x1f', text, count=1)
     with open(vi9p, 'w', encoding='utf-8', newline='\n') as f:
         f.write(text)
-    uid = str(c.get('unique_id') or 'C0000').upper()
-    if not re.fullmatch(r'[0-9A-F]{5}', uid) or not 0xC0000 <= int(uid, 16) <= 0xEFFFF:
-        raise RuntimeError(f'CIA unique ID {uid} is outside C0000-EFFFF')
-    code = re.sub(r'[^0-9A-Z]', '', str(c.get('product_code') or 'MFLX').upper())[:4].ljust(4, '0')
-    stem = fat_clean(c['name']) if c.get('name') else os.path.splitext(os.path.basename(final))[0]
-    out = os.path.join(outdir or os.path.dirname(os.path.abspath(final)), stem + '.cia')
-    cli('-build_cia', vi9p, uid, 'moflex', code, out + '.part')
-    if not os.path.exists(out + '.part') or os.path.getsize(out + '.part') < total:
+    uid, code = _cia_ids(c)
+    out = _cia_out(job, final, outdir)
+    # written in the temp folder first: VidInjector writes in small pieces, which crawls on a network
+    # drive; one big copy to the destination afterwards is quick
+    local = os.path.join(d, 'out.cia')
+    cli('-build_cia', vi9p, uid, 'moflex', code, local, pct=(30, 85))
+    if not os.path.exists(local) or os.path.getsize(local) < total:
         raise RuntimeError('VidInjector did not write the CIA')
-    check_fat32(os.path.getsize(out + '.part'), 'The CIA')
-    os.replace(out + '.part', out)
-    return out
+    return _deliver_cia(local, out)
+
+# ---- CIA in the CLOWNSEC Player: the player itself, built as a film's own app (no network, store or
+# Big Top), with the films -- whole SUPER MOFLEX files, subtitles, audio tracks and info kept -- in its
+# RomFS. It opens on their list. Made with makerom (Project_CTR) from the kit the player's GitHub
+# publishes; the HOME Menu banner (VidInjector's film frame) and icon are made here (tools/ctr_banner.py).
+KIT_VER = '61213.30'
+KIT_URL = ('https://github.com/brainphreak/clownsec-moflex-player/releases/download/'
+           f'studio-kit-{KIT_VER}/clownsec-player-kit-{KIT_VER}.zip')
+KIT_DIR = os.path.join(HERE, 'bin', 'clownsec_player', KIT_VER)
+MAKEROM_VER = 'v0.19.0'
+MAKEROM_URL = (f'https://github.com/3DSGuy/Project_CTR/releases/download/makerom-{MAKEROM_VER}/'
+               f'makerom-{MAKEROM_VER}-win_x86_64.zip')
+MAKEROM_EXE = os.path.join(HERE, 'bin', 'makerom', MAKEROM_VER, 'makerom.exe')
+
+def _fetch_zip(url, what, pick, dest_dir):
+    """download a zip once and keep the files `pick` chooses (name -> file name, or None) in dest_dir"""
+    import zipfile
+    os.makedirs(dest_dir, exist_ok=True)
+    z = os.path.join(dest_dir, 'download.zip')
+    log(f'downloading {what} (first time only)', 'cia')
+    _fetch(url, z, what, stage='cia')
+    got = []
+    with zipfile.ZipFile(z) as zf:
+        for n in zf.namelist():
+            keep = pick(n)
+            if keep:
+                with zf.open(n) as i, open(os.path.join(dest_dir, keep + '.part'), 'wb') as o:
+                    shutil.copyfileobj(i, o)
+                got.append(keep)
+    for k in got:
+        os.replace(os.path.join(dest_dir, k + '.part'), os.path.join(dest_dir, k))
+    os.remove(z)
+    return got
+
+def makerom():
+    if not os.path.exists(MAKEROM_EXE):
+        got = _fetch_zip(MAKEROM_URL, f'makerom {MAKEROM_VER}',
+                         lambda n: 'makerom.exe' if n.lower().endswith('makerom.exe') else None, os.path.dirname(MAKEROM_EXE))
+        if 'makerom.exe' not in got:
+            raise RuntimeError('makerom.exe is not in the makerom download')
+    return MAKEROM_EXE
+
+KIT_FILES = ('clownsec_player.elf', 'player.rsf', 'banner.bcwav', 'kit.txt')
+def player_kit():
+    if not all(os.path.exists(os.path.join(KIT_DIR, f)) for f in KIT_FILES):
+        _fetch_zip(KIT_URL, f'the CLOWNSEC Player {KIT_VER}',
+                   lambda n: os.path.basename(n) if os.path.basename(n) in KIT_FILES else None, KIT_DIR)
+        if not all(os.path.exists(os.path.join(KIT_DIR, f)) for f in KIT_FILES):
+            raise RuntimeError('the CLOWNSEC Player download is incomplete')
+    return KIT_DIR
+
+def _rgba(png, w, h):
+    """an image as raw RGBA at w x h (stretched to fit: Studio already made it that shape)"""
+    r = subprocess.run([FFMPEG, '-v', 'error', '-i', png, '-vf', f'scale={w}:{h}:flags=lanczos', '-frames:v', '1',
+                        '-f', 'rawvideo', '-pix_fmt', 'rgba', '-'], capture_output=True, creationflags=NO_WINDOW)
+    if r.returncode != 0 or len(r.stdout) != w * h * 4:
+        raise RuntimeError(f'could not read the image {png}')
+    return r.stdout
+
+def _film_copy(src, dst, poster, work):
+    """the film into the app: copied as it is, or with its poster (the ART5 the player lists it with)
+    swapped for `poster` -- the original file is never changed"""
+    if not poster:
+        shutil.copyfile(src, dst)
+        return
+    art, _ = art_section(poster, work)
+    t = read_trailer(src)
+    secs = [s for cc, s in t['sections'] if cc != b'ART5']
+    at = next((i for i, (cc, _) in enumerate(t['sections']) if cc == b'ART5'), None)
+    secs.insert(at if at is not None else min(1, len(secs)), art)   # where it was (else after the NFO0)
+    with open(src, 'rb') as fi, open(dst, 'wb') as fo:
+        left = t['base']
+        while left > 0:
+            b = fi.read(min(left, 8 << 20))
+            if not b:
+                raise RuntimeError('the moflex ended early (truncated file?)')
+            fo.write(b); left -= len(b)
+        boff = fo.tell()
+        for sec in secs:
+            write_sec(fo, sec)
+        fo.write(struct.pack('<Q8s', boff, b'CSXTRA01'))
+    verify_trailer(dst)
+
+def build_cia_clownsec(job, final, work, outdir=None):
+    sys.path.insert(0, os.path.join(HERE, 'tools'))
+    import ctr_banner
+    c = job['cia']
+    short, long_ = cia_names(job, final)
+    rows = c.get('movies') or [{'path': final, 'title': long_, 'poster': c.get('poster')}]
+    if len(rows) > 27:
+        raise RuntimeError(f'{len(rows)} films: a CIA holds at most 27')
+    uid, code = _cia_ids(c)
+    out = _cia_out(job, final, outdir)
+    kit = player_kit()
+    mk = makerom()
+    vi = vidinjector()                                  # (the banner's film frame comes out of it)
+    d = os.path.join(work, 'cia')
+    films = os.path.join(d, 'romfs', 'films')
+    os.makedirs(films, exist_ok=True)
+    total, names = 0, set()
+    for n, m in enumerate(rows):                        # sizes first: fail before copying gigabytes
+        src = os.path.abspath(m['path'])
+        if not os.path.exists(src):
+            raise RuntimeError(f'film {n + 1} is gone: {src}')
+        total += os.path.getsize(src)
+    if total + (8 << 20) >= FAT32_MAX:
+        raise RuntimeError(f'the films come to {total / 1024 ** 3:.1f} GB: a CIA must stay under 4 GB'
+                           ' (the 3DS SD card is FAT32) -- split them into two CIAs')
+    for n, m in enumerate(rows):
+        src = os.path.abspath(m['path'])
+        stem = fat_clean(os.path.splitext(os.path.basename(src))[0]) or f'film {n + 1}'
+        name, k = stem, 2
+        while name.lower() in names:
+            name = f'{stem} ({k})'; k += 1
+        names.add(name.lower())
+        poster = m.get('poster') if m.get('poster') and os.path.exists(m['poster']) else None
+        log(f'film {n + 1}: {os.path.basename(src)}' + (' (with its new poster)' if poster else ''), 'cia')
+        _film_copy(src, os.path.join(films, name + '.moflex'), poster, work)
+        emit('progress', stage='cia', pct=round(5 + 35 * (n + 1) / len(rows), 1), note=f'film {n + 1} of {len(rows)}')
+    with open(vi, 'rb') as f:
+        tpl = ctr_banner.film_template_from_vidinjector(f.read(), open(os.path.join(HERE, 'tools', 'film_mask.bin'), 'rb').read())
+    if not tpl:
+        raise RuntimeError(f'the banner frame is not in this VidInjector ({VIDINJ_VER})')
+    with open(os.path.join(d, 'banner.bnr'), 'wb') as f:
+        f.write(ctr_banner.make_banner_film(tpl, open(os.path.join(kit, 'banner.bcwav'), 'rb').read(),
+                                            _rgba(c['banner'], ctr_banner.FILM_W, ctr_banner.FILM_H)))
+    with open(os.path.join(d, 'icon.smdh'), 'wb') as f:
+        f.write(ctr_banner.make_smdh(short, long_, _vi9p_text(c.get('publisher') or 'Moflex Studio')[:64],
+                                     _rgba(c['icon'], 48, 48)))
+    local = os.path.join(d, 'out.cia')
+    # relative paths for the .rsf's RomFS folder: makerom reads it as text, where a space in a path would split it
+    cmd = [mk, '-f', 'cia', '-o', 'out.cia', '-elf', os.path.join(kit, 'clownsec_player.elf'),
+           '-rsf', os.path.join(kit, 'player.rsf'), '-icon', 'icon.smdh', '-banner', 'banner.bnr', '-exefslogo',
+           '-target', 't', '-DAPP_TITLE=CLOWNSEC', f'-DAPP_PRODUCT_CODE={code}', f'-DAPP_UNIQUE_ID=0x{uid}',
+           '-DAPP_ROMFS=romfs']
+    log(f'makerom: building the app (CLOWNSEC Player {KIT_VER}, {len(rows)} film{"s" if len(rows) != 1 else ""})', 'cia')
+    p = subprocess.Popen(cmd, cwd=d, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding='utf-8',
+                         errors='replace', creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    lines = []
+    import threading
+    th = threading.Thread(target=lambda: lines.extend(l.rstrip() for l in p.stdout), daemon=True)
+    th.start()
+    while p.poll() is None:                             # (makerom says little: the CIA's growth is the progress)
+        time.sleep(0.5)
+        if os.path.exists(local):
+            emit('progress', stage='cia', pct=round(40 + 45 * min(1, os.path.getsize(local) / max(1, total)), 1), note='writing the CIA')
+    th.join(5)
+    for l in lines:
+        if l.strip():
+            log(l, 'cia')
+    if p.returncode != 0 or not os.path.exists(local) or os.path.getsize(local) < total:
+        bad = [l for l in lines if 'rror' in l or 'ERROR' in l]
+        raise RuntimeError(f'makerom failed ({p.returncode})' + (': ' + bad[-1].strip() if bad else ''))
+    shutil.rmtree(os.path.join(d, 'romfs'), ignore_errors=True)
+    return _deliver_cia(local, out)
 
 def run_job(jobfile):
     with open(jobfile, encoding='utf-8-sig') as f:   # -sig: a job file saved with a BOM reads too
@@ -2509,7 +2716,7 @@ def run_job(jobfile):
                 md.update(title=nfo['title'], year=int(nfo['year']) if str(nfo.get('year', '')).isdigit() else 0)
                 job['metadata'] = md
             emit('start', source=src, kind=kind, work=work, output='cia', stages=['cia'], duration=info['duration'])
-            emit('stage', stage='cia', index=1, total=1, text='Building the CIA (VidInjector)')
+            emit('stage', stage='cia', index=1, total=1, text='Building the CIA (' + ('CLOWNSEC Player' if cia_player(job) == 'clownsec' else "Nintendo's video player") + ')')
             cia = build_cia(job, src, work, outdir=job.get('output_dir') or None)
             emit('done', output=cia, size=os.path.getsize(cia), seconds=round(time.time() - t0, 1), cia=cia,
                  warnings=job.get('_warnings') or [])
@@ -2628,7 +2835,7 @@ def run_job(jobfile):
             log(f'kept the 3D side-by-side video: {keep}', 'super')
         cia = None
         if want_cia:
-            emit('stage', stage='cia', index=n_total, total=n_total, text='Building the CIA (VidInjector)')
+            emit('stage', stage='cia', index=n_total, total=n_total, text='Building the CIA (' + ('CLOWNSEC Player' if cia_player(job) == 'clownsec' else "Nintendo's video player") + ')')
             cia = build_cia(job, final, work)
             log(f'CIA: {cia}', 'cia')
         emit('done', output=final, size=os.path.getsize(final), seconds=round(time.time() - t0, 1), cia=cia,

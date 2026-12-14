@@ -469,7 +469,7 @@ namespace MoflexStudio
     class MainForm : Form
     {
         static readonly string[] VideoExt = { ".mkv", ".mp4", ".m4v", ".avi", ".mov", ".ts", ".m2ts", ".mts", ".webm", ".wmv", ".mpg", ".mpeg", ".flv", ".moflex" };
-        const string AppVersion = "2.5";
+        const string AppVersion = "2.6";
         // the staff-only update channel: the full bundle, unlinked on clownsec.com (latest.txt = version, md5 of the zip)
         const string UpdateBase = "https://www.clownsec.com/studio/";
         const string PyUrl = "https://www.python.org/ftp/python/3.11.9/python-3.11.9-embed-amd64.zip";
@@ -516,6 +516,10 @@ namespace MoflexStudio
         CheckBox chkCarry, chkRememberOut;
         const int TabCia = 5, TabSettings = 6;
         // CIA tab: "" = the automatic icon / banner (drawn from the poster and title), else the chosen image
+        ComboBox cmbCiaPlayer; Label lblCiaPlayer;
+        bool CiaClownsec { get { return cmbCiaPlayer == null || cmbCiaPlayer.SelectedIndex != 1; } }
+        const string CiaPlayerNoteC = "Subtitles, audio tracks, resume and the film's info all work; it opens on its film list.";
+        const string CiaPlayerNoteN = "The 3DS's own player: no subtitles, extra audio tracks or info (the SUPER MOFLEX extras are left out).";
         CheckBox chkCia, chkCiaOnly; TextBox txtCiaShort, txtCiaLong, txtCiaPub; PictureBox picCiaIcon, picCiaBanner; Label lblCiaId;
         string ciaIconFile = "", ciaBannerFile = "";
         TextBox txtToken, txtDefOut; NumericUpDown numDefBitrate; Label lblTools; Button btnDownload; ComboBox cmbEncoder;
@@ -809,7 +813,12 @@ namespace MoflexStudio
 
             // ---- CIA
             chkCia = Add(tCia, new CheckBox { Text = "Also build a CIA when the moflex is done (installs to the HOME Menu with FBI)", Left = 10, Top = 10, Width = 572 });
-            Note(tCia, "The CIA plays the film in the 3DS's own video player; CLOWNSEC Player can also open it in place. Built by VidInjector9002-CLI (downloaded the first time).", 28, 32, 554, 32);
+            L(tCia, "Player", 28, 38, 66);
+            cmbCiaPlayer = Add(tCia, new ComboBox { Left = 96, Top = 35, Width = 210, DropDownStyle = ComboBoxStyle.DropDownList });
+            cmbCiaPlayer.Items.AddRange(new object[] { "CLOWNSEC Player (recommended)", "Nintendo video player" });
+            cmbCiaPlayer.SelectedIndex = 0;
+            lblCiaPlayer = Note(tCia, CiaPlayerNoteC, 314, 32, 268, 32);
+            cmbCiaPlayer.SelectedIndexChanged += delegate { lblCiaPlayer.Text = CiaClownsec ? CiaPlayerNoteC : CiaPlayerNoteN; };
             chkCiaOnly = Add(tCia, new CheckBox { Text = "CIA only: don't make a new moflex (for a moflex that is already finished)", Left = 10, Top = 66, Width = 572 });
             L(tCia, "HOME name", 10, 96, 84); txtCiaShort = Add(tCia, new TextBox { Left = 96, Top = 96, Width = 300 });
             L(tCia, "HOME long name", 10, 124, 84); txtCiaLong = Add(tCia, new TextBox { Left = 96, Top = 124, Width = 300 });
@@ -1604,6 +1613,8 @@ namespace MoflexStudio
             chkCia.Checked = J.B(J.G(cia, "enabled"));
             chkCiaOnly.Enabled = kind != "video";                       // a video file has no moflex to pack yet
             chkCiaOnly.Checked = chkCiaOnly.Enabled && J.B(J.G(cia, "only"));
+            // (a CIA job saved before there was a choice was a Nintendo-player one; otherwise the CLOWNSEC Player)
+            cmbCiaPlayer.SelectedIndex = J.Has(cia, "player") ? (J.S(J.G(cia, "player")) == "nintendo" ? 1 : 0) : (J.B(J.G(cia, "enabled")) ? 1 : 0);
             txtCiaShort.Text = J.S(J.G(cia, "short")); txtCiaLong.Text = J.S(J.G(cia, "long"));
             txtCiaPub.Text = J.Has(cia, "publisher") ? J.S(J.G(cia, "publisher")) : "Moflex Studio";
             ciaIconFile = J.B(J.G(cia, "icon_auto")) ? "" : J.S(J.G(cia, "icon"));
@@ -2111,7 +2122,7 @@ namespace MoflexStudio
             catch (Exception ex) { SetStatus("TMDB: " + ex.Message); }
         }
 
-        // ============================================================ CIA (VidInjector9002-CLI builds it; see build_cia)
+        // ============================================================ CIA (the CLOWNSEC Player via makerom, or Nintendo's player via VidInjector9002-CLI; see build_cia)
         string CiaTitle()
         {
             if (txtTitle.Text.Trim() != "") return txtTitle.Text.Trim();
@@ -2175,11 +2186,12 @@ namespace MoflexStudio
             return new Dict {
                 { "enabled", true }, { "short", txtCiaShort.Text.Trim() }, { "long", txtCiaLong.Text.Trim() }, { "publisher", txtCiaPub.Text.Trim() },
                 { "icon", icon }, { "banner", banner }, { "icon_auto", ciaIconFile == "" }, { "banner_auto", ciaBannerFile == "" },
-                { "unique_id", CiaUniqueId() }, { "product_code", CiaProductCode() }, { "only", chkCiaOnly.Checked && chkCiaOnly.Enabled } };
+                { "unique_id", CiaUniqueId() }, { "product_code", CiaProductCode() }, { "only", chkCiaOnly.Checked && chkCiaOnly.Enabled },
+                { "player", CiaClownsec ? "clownsec" : "nintendo" } };
         }
 
         // ---- several films in one CIA (VidInjector's multi mode: a menu of up to 27 films, each with its picture)
-        class CiaFilm { public string Path, Title, Name, Sub; public Image Poster; public Dict Probe; }
+        class CiaFilm { public string Path, Title, Name, Sub, Picture = ""; public Image Poster; public Dict Probe; }   // Picture: the user's own image ("" = auto)
 
         async Task<CiaFilm> CiaFilmFrom(string path)
         {
@@ -2218,11 +2230,17 @@ namespace MoflexStudio
             var bRem = new Button { Text = "Remove", Left = 540, Top = 40, Width = 96 };
             var bUp = new Button { Text = "Up", Left = 540, Top = 70, Width = 96 };
             var bDown = new Button { Text = "Down", Left = 540, Top = 100, Width = 96 };
-            var lblCount = new Label { Left = 540, Top = 134, Width = 100, Height = 70, ForeColor = SystemColors.GrayText };
+            var lblCount = new Label { Left = 540, Top = 134, Width = 100, Height = 32, ForeColor = SystemColors.GrayText };
+            var lblPl = new Label { Text = "Player", Left = 540, Top = 168, Width = 96 };
+            var cmbPl = new ComboBox { Left = 540, Top = 186, Width = 96, DropDownStyle = ComboBoxStyle.DropDownList };
+            cmbPl.Items.AddRange(new object[] { "CLOWNSEC", "Nintendo" }); cmbPl.SelectedIndex = CiaClownsec ? 0 : 1;
+            Func<bool> clown = () => cmbPl.SelectedIndex != 1;
             dlg.Controls.Add(new Label { Text = "Title", Left = 10, Top = 223, Width = 70 });
             var txtT = new TextBox { Left = 82, Top = 220, Width = 330, Enabled = false };
             var picMenu = new PictureBox { Left = 430, Top = 220, Width = 202, Height = 122, BorderStyle = BorderStyle.FixedSingle, SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.FromArgb(40, 40, 40) };
-            var noteMenu = new Label { Text = "The selected film's picture in the CIA's menu (from its poster).", Left = 82, Top = 246, Width = 330, Height = 32, ForeColor = SystemColors.GrayText };
+            var noteMenu = new Label { Left = 82, Top = 246, Width = 330, Height = 40, ForeColor = SystemColors.GrayText };
+            var bPic = new Button { Text = "Image...", Left = 430, Top = 345, Width = 64, Enabled = false };
+            var bPicA = new Button { Text = "Auto", Left = 498, Top = 345, Width = 64, Enabled = false };
             dlg.Controls.Add(new Label { Text = "HOME name", Left = 10, Top = 291, Width = 70 });
             var txtN = new TextBox { Left = 82, Top = 288, Width = 330 };
             dlg.Controls.Add(new Label { Text = "HOME long", Left = 10, Top = 319, Width = 70 });
@@ -2238,7 +2256,7 @@ namespace MoflexStudio
             var bB = new Button { Text = "Image...", Left = 300, Top = 524, Width = 64 }; var bBA = new Button { Text = "Auto", Left = 368, Top = 524, Width = 64 };
             var bOk = new Button { Text = "Add to queue", Left = 520, Top = 494, Width = 116, Height = 28 };
             var bCancel = new Button { Text = "Cancel", Left = 520, Top = 528, Width = 116, Height = 28, DialogResult = DialogResult.Cancel };
-            dlg.Controls.AddRange(new Control[] { lv, bAdd, bRem, bUp, bDown, lblCount, txtT, picMenu, noteMenu, txtN, txtL, txtP, noteN, picI, bI, bIA, picB, bB, bBA, bOk, bCancel });
+            dlg.Controls.AddRange(new Control[] { lv, bAdd, bRem, bUp, bDown, lblCount, lblPl, cmbPl, bPic, bPicA, txtT, picMenu, noteMenu, txtN, txtL, txtP, noteN, picI, bI, bIA, picB, bB, bBA, bOk, bCancel });
             dlg.CancelButton = bCancel;
 
             Func<string> autoName = () => films.Count > 0 ? films[0].Name : "";
@@ -2258,7 +2276,17 @@ namespace MoflexStudio
                 var o2 = picB.Image; picB.Image = bn; if (o2 != null) o2.Dispose();
                 Native.Cue(txtN, autoName()); Native.Cue(txtL, autoLong());
                 Image mi = null; var sel = lv.SelectedIndices.Count > 0 ? films[lv.SelectedIndices[0]] : null;
-                if (sel != null) try { mi = CiaAutoBanner(sel.Poster, sel.Name, sel.Title.StartsWith(sel.Name) ? sel.Sub : sel.Title); } catch { }
+                noteMenu.Text = clown()
+                    ? "CLOWNSEC Player: each film is listed with its own title, info and poster (above). Image... = another poster, put in the CIA's copy (your file isn't changed)."
+                    : "Nintendo player: the selected film's picture in the CIA's menu (drawn from its poster, or Image...).";
+                bPic.Enabled = bPicA.Enabled = sel != null; txtT.Enabled = sel != null && !clown();
+                if (sel != null) try {
+                    if (clown()) {      // the poster the player lists it with (stretched to the player's 132x188, as the backend does)
+                        if (sel.Picture != "") using (var src = Image.FromFile(sel.Picture)) mi = new Bitmap(src, 132, 188);
+                        else if (sel.Poster != null) mi = new Bitmap(sel.Poster, 132, 188);
+                    }
+                    else mi = sel.Picture != "" ? CiaCrop(sel.Picture, 200, 120) : CiaAutoBanner(sel.Poster, sel.Name, sel.Title.StartsWith(sel.Name) ? sel.Sub : sel.Title);
+                } catch { }
                 var o3 = picMenu.Image; picMenu.Image = mi; if (o3 != null) o3.Dispose();
                 long total = films.Sum(f => File.Exists(f.Path) ? new FileInfo(f.Path).Length : 0);
                 lblCount.Text = films.Count + " of 27 films\n" + (total / 1048576.0 / 1024).ToString("0.00", J.CI) + " GB of 4 GB";
@@ -2277,7 +2305,7 @@ namespace MoflexStudio
             lv.SelectedIndexChanged += delegate {
                 if (filling) return;
                 var i = lv.SelectedIndices.Count > 0 ? lv.SelectedIndices[0] : -1;
-                txtT.Enabled = i >= 0; filling = true; txtT.Text = i >= 0 ? films[i].Title : ""; filling = false; preview();
+                filling = true; txtT.Text = i >= 0 ? films[i].Title : ""; filling = false; preview();
             };
             txtT.TextChanged += delegate {
                 if (filling || lv.SelectedIndices.Count == 0) return;
@@ -2312,12 +2340,20 @@ namespace MoflexStudio
             bI.Click += delegate { var f = pick("CIA icon (square, shown at 48x48)"); if (f != null) { iconFile = f; preview(); } };
             bB.Click += delegate { var f = pick("CIA banner (shown at 200x120)"); if (f != null) { bannerFile = f; preview(); } };
             bIA.Click += delegate { iconFile = ""; preview(); }; bBA.Click += delegate { bannerFile = ""; preview(); };
+            bPic.Click += delegate {
+                if (lv.SelectedIndices.Count == 0) return;
+                var f = pick(clown() ? "This film's poster in the CLOWNSEC Player's list" : "This film's picture in the CIA's menu (shown at 200x120)");
+                if (f != null) { films[lv.SelectedIndices[0]].Picture = f; preview(); }
+            };
+            bPicA.Click += delegate { if (lv.SelectedIndices.Count > 0) { films[lv.SelectedIndices[0]].Picture = ""; preview(); } };
+            cmbPl.SelectedIndexChanged += delegate { preview(); };
             bOk.Click += delegate {
                 long total = films.Sum(f => File.Exists(f.Path) ? new FileInfo(f.Path).Length : 0);
                 string err = films.Count < 2 ? "Add at least two films (one film: use the CIA tab's checkbox)."
                            : films.Count > 27 ? "A CIA holds at most 27 films."
                            : total >= 4L * 1024 * 1024 * 1024 ? "The films come to 4 GB or more: a CIA must stay under 4 GB (the 3DS SD card is FAT32). Split them into two CIAs."
-                           : films.Any(f => !File.Exists(f.Path)) ? "A film's file is gone." : null;
+                           : films.Any(f => !File.Exists(f.Path)) ? "A film's file is gone."
+                           : films.Any(f => f.Picture != "" && !File.Exists(f.Picture)) ? "A film's picture is gone: pick it again or press Auto." : null;
                 if (err != null) { MessageBox.Show(dlg, err, "Several films in one CIA"); return; }
                 try
                 {
@@ -2330,8 +2366,10 @@ namespace MoflexStudio
                     for (int i = 0; i < films.Count; i++)
                     {
                         var f = films[i]; string mb = System.IO.Path.Combine(dir, id + "_film" + i + ".png");
-                        using (var b = CiaAutoBanner(f.Poster, f.Name, f.Title.StartsWith(f.Name) ? f.Sub : f.Title)) b.Save(mb, ImageFormat.Png);
-                        movies.Add(new Dict { { "path", f.Path }, { "title", f.Title.Trim() != "" ? f.Title.Trim() : f.Name }, { "banner", mb } });
+                        using (var b = f.Picture != "" ? CiaCrop(f.Picture, 200, 120) : CiaAutoBanner(f.Poster, f.Name, f.Title.StartsWith(f.Name) ? f.Sub : f.Title)) b.Save(mb, ImageFormat.Png);
+                        var mv = new Dict { { "path", f.Path }, { "title", f.Title.Trim() != "" ? f.Title.Trim() : f.Name }, { "banner", mb } };
+                        if (f.Picture != "") mv["poster"] = f.Picture;              // (the CLOWNSEC Player: its poster in the list)
+                        movies.Add(mv);
                     }
                     string key = name() + "|" + longName() + "|" + string.Join("|", films.Select(f => f.Title));
                     uint h = CiaHash("multi|" + key);
@@ -2342,7 +2380,8 @@ namespace MoflexStudio
                         { "output_dir", txtOutDir.Text.Trim() }, { "output_name", "" }, { "overwrite", false },
                         { "cia", new Dict { { "enabled", true }, { "only", true }, { "name", name() }, { "short", name() }, { "long", longName() },
                             { "publisher", txtP.Text.Trim() }, { "icon", icon }, { "banner", banner }, { "icon_auto", iconFile == "" }, { "banner_auto", bannerFile == "" },
-                            { "unique_id", (0xC0000 + h % 0x30000).ToString("X5") }, { "product_code", pc.ToString() }, { "movies", movies.ToArray() } } } };
+                            { "unique_id", (0xC0000 + h % 0x30000).ToString("X5") }, { "product_code", pc.ToString() }, { "movies", movies.ToArray() },
+                            { "player", clown() ? "clownsec" : "nintendo" } } } };
                     AddQueueItem(new QItem { Job = job, Probe = films[0].Probe });
                     SetStatus("Added a CIA with " + films.Count + " films to the queue.");
                     dlg.DialogResult = DialogResult.OK;
