@@ -71,7 +71,7 @@ done
 
 # ---- Linux AppImage (the AppImage runtime + a squashfs of the app), as Big Top's
 pub linux-x64
-RT=.cache/runtime-x86_64
+RT=.cache/runtime-x86_64; mkdir -p .cache
 [ -s "$RT" ] || curl -fsSL -o "$RT" https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64
 AD="$WORK/AppDir"; mkdir -p "$AD/usr/bin"
 cp -R "$WORK/pub-linux-x64/." "$AD/usr/bin/"
