@@ -18,7 +18,7 @@ using Dict = Dictionary<string, object>;
 partial class MainWindow : Window
 {
     static readonly string[] VideoExt = { ".mkv", ".mp4", ".m4v", ".avi", ".mov", ".ts", ".m2ts", ".mts", ".webm", ".wmv", ".mpg", ".mpeg", ".flv", ".moflex" };
-    public const string AppVersion = "2.6";
+    public const string AppVersion = "2.6.1";
     // the staff-only update channel: the full bundle, unlinked on clownsec.com (latest.txt = version, md5 of the zip)
     const string UpdateBase = "https://www.clownsec.com/studio/";
 

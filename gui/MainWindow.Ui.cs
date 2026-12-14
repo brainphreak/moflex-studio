@@ -375,7 +375,8 @@ partial class MainWindow
         bIconAuto.Click += (s, e) => { ciaIconFile = ""; UpdateCiaPreview(); };
         bBannerAuto.Click += (s, e) => { ciaBannerFile = ""; UpdateCiaPreview(); };
         txtCiaShort.TextChanged += (s, e) => { if (ciaFilling) return; ciaShortMine = txtCiaShort.Tx().Trim() != ""; UpdateCiaPreview(); };   // (emptied: automatic again)
-        txtCiaLong.TextChanged += (s, e) => { if (ciaFilling) return; ciaLongMine = true; UpdateCiaPreview(); };
+        // Avalonia also sends TextChanged when a box first appears: only text unlike the automatic name is the user's
+        txtCiaLong.TextChanged += (s, e) => { if (ciaFilling) return; ciaLongMine = txtCiaLong.Tx().Trim() != (probe == null ? "" : CiaAutoLong()); UpdateCiaPreview(); };
         chkCiaOnly.IsCheckedChanged += (s, e) => { if (chkCiaOnly.On()) chkCia.IsChecked = true; };
         chkCia.IsCheckedChanged += (s, e) => { if (!chkCia.On()) chkCiaOnly.IsChecked = false; };
         tabs.SelectionChanged += (s, e) => { if (e.Source == tabs && tabs.SelectedIndex == TabCia) UpdateCiaPreview(); };

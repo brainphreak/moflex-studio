@@ -288,7 +288,7 @@ partial class MainWindow
         }
         bUp.Click += (s, e) => move(-1); bDown.Click += (s, e) => move(1);
         txtN.TextChanged += (s, e) => { if (nlFill) return; nMine = txtN.Tx().Trim() != ""; preview(); };
-        txtL.TextChanged += (s, e) => { if (nlFill) return; lMine = true; preview(); };
+        txtL.TextChanged += (s, e) => { if (nlFill) return; lMine = txtL.Tx().Trim() != autoLong(); preview(); };
         async Task<string> pick(string title) => await Dialogs.OpenOne(dlg, title, null, ("Images", Dialogs.ImageExt), ("All files", null));
         bI.Click += async (s, e) => { var f = await pick("CIA icon (square, shown at 48x48)"); if (f != null) { iconFile = f; preview(); } };
         bB.Click += async (s, e) => { var f = await pick("CIA banner (shown at 200x120)"); if (f != null) { bannerFile = f; preview(); } };
