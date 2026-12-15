@@ -67,7 +67,7 @@ Download the one for your computer from the [Releases page](../../releases/lates
 | **Windows** 10/11, 64-bit | `Moflex.Studio.zip` | Unzip it anywhere (Desktop, another drive, a USB stick) and run **`Moflex Studio.exe`**. SmartScreen may say "Windows protected your PC" because the app isn't code-signed: click **More info → Run anyway** (once). |
 | **macOS** 12 or later, Apple Silicon | `Moflex.Studio-macos-arm64.zip` | Unzip it and move **Moflex Studio** to Applications. The app isn't notarized by Apple, so the first time **right-click it → Open → Open** (or System Settings → Privacy & Security → **Open Anyway**). |
 | **macOS**, Intel | `Moflex.Studio-macos-x64.zip` | The same. |
-| **Linux** x86-64 | `Moflex.Studio-x86_64.AppImage` | `chmod +x Moflex.Studio-x86_64.AppImage` and run it. It needs FUSE 2 (Ubuntu 24.04: `sudo apt install libfuse2t64`). |
+| **Linux** x86-64 | `Moflex.Studio-x86_64.AppImage` | `chmod +x Moflex.Studio-x86_64.AppImage` and run it. Its runtime has FUSE built in (no libfuse2 needed); it only needs the `fusermount` program, which nearly every desktop has (else install `fuse3`). |
 
 ### First launch
 
@@ -403,7 +403,7 @@ Editing an existing moflex takes a few seconds. Each new audio track takes about
 | "3D output needs a 3D source" | The file looks 2D. Set **Video → Source layout** to a side-by-side or over-under layout, or choose 2D output. |
 | An over-under film shows as 2D | Over-under is only detected from the file name. Pick **Half / Full over-under** in Source layout, or put `OU` in the name. |
 | macOS: "Moflex Studio can't be opened" / "is damaged" | Right-click → **Open**, or System Settings → Privacy & Security → **Open Anyway**. If it still says damaged: `xattr -dr com.apple.quarantine "/Applications/Moflex Studio.app"`. |
-| Linux: the AppImage won't start ("FUSE") | Install FUSE 2 (`sudo apt install libfuse2t64` on Ubuntu 24.04), or run it with `--appimage-extract-and-run`. |
+| Linux: the AppImage won't start ("No suitable fusermount binary") | Install your distribution's `fuse3` package, or run it with `--appimage-extract-and-run`. |
 | Linux: "the Mobiclip encoder needs Wine" | `sudo apt install wine` (or your distribution's equivalent), or choose the open encoder in Settings. |
 | A subtitle stream shows "(image: needs OCR)" | It's PGS/VobSub. Convert it to `.srt` with an OCR tool and add the file instead. |
 | "subtitle N is ... bytes, over 1 MiB" | Split or clean the subtitle file. The player won't load a track over 1 MB. |
