@@ -754,6 +754,9 @@ def stream_secs(s):
 def probe(path):
     r = run_quiet([FFPROBE, '-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', path])
     if r.returncode != 0:
+        if 'moov atom not found' in r.stderr:
+            raise RuntimeError('this MP4 is unfinished: its index (the "moov atom", written last) is missing. '
+                               'It may still be downloading or being written, or the program making it stopped early.')
         raise RuntimeError(f'cannot read {path}: {r.stderr.strip()[:300]}')
     j = json.loads(r.stdout)
     st = j.get('streams', [])
