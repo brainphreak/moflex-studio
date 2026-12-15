@@ -120,8 +120,8 @@ partial class MainWindow
         try { info = J.D(await Backend.Call("iw3-models")); } catch { }
         var models = await PickModels(this, "Install iw3", "Install iw3 (nunif, MIT licence) for 2D → 3D?\n\n" +
             "It goes inside Moflex Studio's folder (" + (Paths.IsWin ? "app\\iw3" : "app/iw3") + "), with only what Studio uses: its own Python and PyTorch with " +
-            "graphics-card support (about 3 GB), plus the depth models you tick below. An NVIDIA graphics card is strongly " +
-            "recommended.\n\nAlready have iw3? Use my iw3... uses it as it is, with every model it has (nothing is downloaded).",
+            "graphics-card support (about 3 GB), plus the depth models you tick below. A fast graphics card is strongly " +
+            "recommended: NVIDIA, Intel Arc or a Core Ultra's Arc graphics (on a Mac, the Apple GPU). Studio picks the right PyTorch for it.\n\nAlready have iw3? Use my iw3... uses it as it is, with every model it has (nothing is downloaded).",
             J.D(J.G(info, "offer")), null, true, true);
         if (pickUseMine) { await UseMyIw3(); return; }
         if (models == null) return;

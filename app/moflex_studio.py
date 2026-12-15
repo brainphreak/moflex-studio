@@ -94,6 +94,7 @@ def load_settings():
         'tmdb_token': '',
         'max_fps': 30,
         'iw3_dir': '',                  # iw3 (nunif's Windows package); '' = look in the usual places
+        'iw3_torch': '',                # the PyTorch Install iw3 puts in: '' = by the graphics card, cuda, xpu (Intel)
         'wine': '',                     # Mac/Linux: the wine that runs the Mobiclip encoder ('' = Studio's own on a
                                         # Mac, downloaded the first time; the system's on Linux)
     }
@@ -1298,6 +1299,48 @@ def iw3_fetch_models(models, index=1, total=1, where=None):
                     + iw3_args(c), nunif, env, f'Testing iw3 with {m}')
     shutil.rmtree(tmp, ignore_errors=True)
 
+def gpu_names():
+    """the graphics chips' names (Windows) or PCI vendor ids (Linux, as 'pci:0x10de'), best effort"""
+    try:
+        if IS_WIN:
+            r = subprocess.run(['powershell', '-NoProfile', '-Command',
+                                '(Get-CimInstance Win32_VideoController).Name'],
+                               capture_output=True, text=True, timeout=30, creationflags=NO_WINDOW)
+            return [x.strip() for x in r.stdout.splitlines() if x.strip()]
+        out = []
+        r = run_quiet(['lspci']) if shutil.which('lspci') else None
+        if r and r.returncode == 0:
+            out += [l for l in r.stdout.splitlines() if re.search(r'VGA|3D|Display', l)]
+        import glob
+        for v in glob.glob('/sys/class/drm/card*/device/vendor'):
+            try:
+                out.append('pci:' + open(v).read().strip().lower())
+            except OSError:
+                pass
+        return out
+    except Exception:
+        return []
+
+def iw3_torch_kind():
+    """which PyTorch to install for iw3: 'mac', 'cuda' (NVIDIA, and the default) or 'xpu' (Intel Arc
+    graphics cards and Core Ultra's built-in Arc graphics). A setting can force cuda or xpu."""
+    if IS_MAC:
+        return 'mac'
+    want = (S.get('iw3_torch') or '').lower()
+    if want in ('cuda', 'xpu'):
+        return want
+    names = gpu_names()
+    low = ' | '.join(names).lower()
+    if 'nvidia' in low or 'pci:0x10de' in low:
+        return 'cuda'
+    if IS_WIN:
+        return 'xpu' if re.search(r'intel.*\barc\b', low) else 'cuda'
+    # Linux: lspci names the Arc chips; without lspci, any Intel graphics (PyTorch then falls back to the
+    # processor by itself on one it can't use, as the NVIDIA build does without an NVIDIA card)
+    if re.search(r'intel.*\barc\b', low) or ('pci:0x8086' in low and 'intel' not in low):
+        return 'xpu'
+    return 'cuda'
+
 def iw3_install(models=('Distill_Any_L',)):
     """iw3 into app\\iw3 (see above), with the chosen models, its progress as events"""
     import zipfile
@@ -1349,10 +1392,16 @@ def iw3_install(models=('Distill_Any_L',)):
     shutil.move(os.path.join(new, top), old)
     shutil.rmtree(new, ignore_errors=True)
     # 3. PyTorch with graphics-card support (most of the download), then iw3's packages (not its GUI's)
+    kind = iw3_torch_kind()
+    req = 'requirements-torch-xpu.txt' if kind == 'xpu' else 'requirements-torch.txt'
+    if not os.path.isfile(os.path.join(old, req)):
+        req = 'requirements-torch.txt'
+    log(f'PyTorch for iw3: {kind} ({req})', 'iw3-install')
     emit('stage', stage='iw3-install', index=3, total=total,
-         text='Installing PyTorch with graphics-card support (about 3 GB) -- this takes a while')
+         text=('Installing PyTorch for Intel graphics' if kind == 'xpu' else 'Installing PyTorch with graphics-card support')
+         + ' (about 3 GB) -- this takes a while')
     _run_logged([py, '-m', 'pip', 'install', '--upgrade', 'pip'], old, env, 'Updating pip')
-    _run_logged([py, '-m', 'pip', 'install', '--upgrade', '-r', os.path.join(old, 'requirements-torch.txt')],
+    _run_logged([py, '-m', 'pip', 'install', '--upgrade', '-r', os.path.join(old, req)],
                 old, env, 'Installing PyTorch')
     emit('stage', stage='iw3-install', index=4, total=total, text="Installing iw3's packages")
     _run_logged([py, '-m', 'pip', 'install', '--upgrade', '-r', os.path.join(old, 'requirements.txt')],
@@ -1441,7 +1490,8 @@ def iw3_check(d):
         return {'ok': False, 'message': "No iw3 there: pick iw3's folder (with python and nunif inside) or nunif's own folder."}
     nunif, py = r
     try:
-        p = subprocess.run([py, '-c', 'import torch, iw3; print(torch.__version__, torch.cuda.is_available())'],
+        p = subprocess.run([py, '-c', 'import torch, iw3; print(torch.__version__, torch.cuda.is_available() or '
+                            '(hasattr(torch, "xpu") and torch.xpu.is_available()) or torch.backends.mps.is_available())'],
                            cwd=nunif, capture_output=True, text=True, timeout=180, env=iw3_env(py), creationflags=NO_WINDOW)
     except Exception as ex:
         return {'ok': False, 'message': f'its Python did not run: {ex}'}
