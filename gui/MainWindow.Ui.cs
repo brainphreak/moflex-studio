@@ -357,17 +357,23 @@ partial class MainWindow
         bMulti.HorizontalAlignment = HorizontalAlignment.Right;
         gn.Children.Add(U.L("HOME long name").At(1, 0)); gn.Children.Add(txtCiaLong.At(1, 1));
         gn.Children.Add(U.L("Publisher").At(2, 0)); gn.Children.Add(txtCiaPub.At(2, 1));
-        gn.Children.Add(U.Note("Filled in from Info + poster (or the file's own info): the title, and the title and year (an episode: S01E02 and its title). Change them as you like; the long name can be blank.").At(3, 1, 2));
+        gn.Children.Add(U.Note("Filled in from Info + poster. Change them as you like; the long name can be blank.").At(3, 1, 2));
         picCiaIcon = new Image { Stretch = Stretch.Uniform };
         picCiaBanner = new Image { Stretch = Stretch.Uniform };
         var bIcon = U.B("Image...", 64); var bIconAuto = U.B("Auto", 64);
         var bBanner = U.B("Image...", 64); var bBannerAuto = U.B("Auto", 64);
-        var artRow = U.H(U.L("Icon", 106).M(0, 0), U.V(4, U.Pic(picCiaIcon, 96, 96), U.H(bIcon, bIconAuto)),
-                         U.L("Banner", 56).M(22), U.V(4, U.Pic(picCiaBanner, 202, 122), U.H(bBanner, bBannerAuto)));
-        foreach (var c in artRow.Children) c.VerticalAlignment = VerticalAlignment.Top;
+        // icon and banner side by side at the same height, their buttons in one line underneath
+        var artRow = U.G("112,Auto,Auto,*", "Auto,Auto");
+        artRow.RowSpacing = 4;                 // (no column gap: the pictures line up with the name boxes)
+        var lArt = U.L("Icon / banner"); lArt.VerticalAlignment = VerticalAlignment.Top; lArt.Margin = new Thickness(0, 4, 0, 0);
+        artRow.Children.Add(lArt.At(0, 0));
+        artRow.Children.Add(U.Pic(picCiaIcon, 98, 98).At(0, 1));
+        artRow.Children.Add(U.Pic(picCiaBanner, 162, 98).M(12, 0, 0, 0).At(0, 2));
+        artRow.Children.Add(U.H(bIcon, bIconAuto).At(1, 1));
+        artRow.Children.Add(U.H(bBanner, bBannerAuto).M(12, 0, 0, 0).At(1, 2));
         lblCiaId = U.Note("");
         var tCia = U.V(6, chkCia, plRow, chkCiaOnly, gn, artRow,
-            U.Note("Auto = drawn from the poster and title on Info + poster. Your own images are cropped to fill (icon 48x48, banner 200x120)."), lblCiaId);
+            U.Note("Auto = made from the poster and title. Your own images are cropped to fill."), lblCiaId);
         bMulti.Click += async (s, e) => await MultiCiaDialog();
         async Task<string> pickImg(string title) => await Dialogs.OpenOne(this, title, null, ("Images", Dialogs.ImageExt), ("All files", null));
         bIcon.Click += async (s, e) => { var f = await pickImg("CIA icon (square, shown at 48x48)"); if (f != null) { ciaIconFile = f; UpdateCiaPreview(); } };
