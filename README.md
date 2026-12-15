@@ -535,7 +535,7 @@ In a download, the backend sits beside the app: `Moflex Studio/app/` (Windows), 
 
 ## Building
 
-On a Mac with the [.NET 10 SDK](https://dotnet.microsoft.com/download) (in `~/.dotnet`) and `mksquashfs` (`brew install squashfs`), `./package.sh` builds every download into `dist/` from the current commit (the backend is taken from git, so only committed files ship):
+On a Mac with the [.NET 10 SDK](https://dotnet.microsoft.com/download) (in `~/.dotnet`) and `mksquashfs` (`brew install squashfs`, with [Homebrew](https://brew.sh) installed first), `./package.sh` builds every download into `dist/` from the current commit (the backend is taken from git, so only committed files ship):
 
 | File | What it is |
 |---|---|
