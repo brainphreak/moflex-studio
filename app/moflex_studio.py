@@ -1611,41 +1611,55 @@ def data_dir():
 WINE_VER = '11.23'
 WINE_URL = (f'https://github.com/Gcenx/macOS_Wine_builds/releases/download/{WINE_VER}/'
             f'wine-staging-{WINE_VER}-macos-x64.tar.xz')
+# Linux, when the system has no Wine: Kron4ek's portable build of the same Wine Staging. The "wow64" flavour
+# runs 32-bit Windows programs without the distribution's 32-bit libraries.
+WINE_LINUX_DIR = f'wine-{WINE_VER}-staging-amd64-wow64'
+WINE_LINUX_URL = f'https://github.com/Kron4ek/Wine-Builds/releases/download/{WINE_VER}/{WINE_LINUX_DIR}.tar.xz'
+
+def _wine_download(url, root, binary, what):
+    """download + unpack a Wine build into root (once); returns the wine binary inside it"""
+    b = os.path.join(root, binary)
+    if os.path.isfile(b):
+        return b
+    import tarfile
+    os.makedirs(os.path.dirname(root), exist_ok=True)
+    tx = root + '.tar.xz'
+    log(f'downloading {what} for the Mobiclip encoder (first time only)', 'moflex')
+    _fetch(url, tx, f'Wine {WINE_VER}', stage='moflex')
+    part = root + '.part'
+    shutil.rmtree(part, ignore_errors=True)
+    with tarfile.open(tx) as tf:
+        tf.extractall(part, filter='tar')         # (keeps the programs runnable, refuses paths outside)
+    shutil.rmtree(root, ignore_errors=True)
+    os.replace(part, root)
+    os.remove(tx)
+    if not os.path.isfile(b):
+        raise RuntimeError('the Wine download did not have wine in it')
+    return b
 
 def wine():
-    """the wine binary: the setting, else (Mac) Studio's own Wine Staging, downloaded once, else the system's"""
+    """the wine binary: the setting; on a Mac Studio's own Wine Staging (downloaded once); on Linux the
+    system's Wine, else Studio's own portable Wine Staging (downloaded once, no root needed)"""
     p = S.get('wine') or ''
     if p and os.path.isfile(p):
         return p
     if IS_MAC:
-        root = os.path.join(data_dir(), 'wine', WINE_VER)
-        b = os.path.join(root, 'Wine Staging.app', 'Contents', 'Resources', 'wine', 'bin', 'wine')
-        if not os.path.isfile(b):
-            import tarfile
-            os.makedirs(os.path.dirname(root), exist_ok=True)
-            tx = root + '.tar.xz'
-            log(f'downloading Wine Staging {WINE_VER} for the Mobiclip encoder (first time only, ~230 MB)', 'moflex')
-            _fetch(WINE_URL, tx, f'Wine {WINE_VER}', stage='moflex')
-            part = root + '.part'
-            shutil.rmtree(part, ignore_errors=True)
-            with tarfile.open(tx) as tf:
-                tf.extractall(part, filter='tar')         # (keeps the programs runnable, refuses paths outside)
-            shutil.rmtree(root, ignore_errors=True)
-            os.replace(part, root)
-            os.remove(tx)
-            if not os.path.isfile(b):
-                raise RuntimeError('the Wine download did not have wine in it')
-        return b
+        return _wine_download(WINE_URL, os.path.join(data_dir(), 'wine', WINE_VER),
+                              os.path.join('Wine Staging.app', 'Contents', 'Resources', 'wine', 'bin', 'wine'),
+                              f'Wine Staging {WINE_VER} (~230 MB)')
     w = shutil.which('wine') or shutil.which('wine64')
-    if not w:
-        raise RuntimeError('the Mobiclip encoder needs Wine on Linux: install it (for example: sudo apt install wine), '
-                           'or choose the open encoder in Settings')
-    return w
+    if w:
+        return w
+    return _wine_download(WINE_LINUX_URL, os.path.join(data_dir(), 'wine', WINE_LINUX_DIR),
+                          os.path.join(WINE_LINUX_DIR, 'bin', 'wine'), f'Wine Staging {WINE_VER} (~100 MB)')
 
 _wine_used = False      # this run started Wine (the watchdog shuts it down only then)
 
 def wine_env():
-    return dict(os.environ, WINEPREFIX=os.path.join(data_dir(), 'wine-prefix'), WINEDEBUG='-all')
+    # mscoree/mshtml off: a new prefix otherwise stops at Wine's "install Wine Mono / Gecko?" dialog,
+    # unseen, and waits forever (the encoder and RunAsDate use neither .NET nor the browser engine)
+    return dict(os.environ, WINEPREFIX=os.path.join(data_dir(), 'wine-prefix'), WINEDEBUG='-all',
+                WINEDLLOVERRIDES='mscoree=;mshtml=')
 
 def wine_tool(name):
     """wineserver etc.: beside the wine binary, else on the PATH"""

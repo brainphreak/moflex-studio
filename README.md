@@ -85,7 +85,7 @@ When the status bar says **Ready**, you're set. If a download fails, use **Setti
 Nintendo's Mobiclip encoder is a Windows program, so on a Mac or Linux it runs under **Wine**. The output is byte-for-byte the same as on Windows.
 
 - **macOS:** Studio downloads its own Wine (about 230 MB) the first time you encode with Mobiclip. On Apple Silicon, macOS may ask to install **Rosetta** for it: say yes.
-- **Linux:** install your distribution's Wine first (Ubuntu: `sudo apt install wine`).
+- **Linux:** Studio uses your distribution's Wine if you have one; if not, it downloads its own (about 100 MB, no admin rights needed) the first time you encode with Mobiclip.
 - Or switch to the **open encoder** in Settings, which runs natively everywhere and needs no Wine.
 
 ### Optional
@@ -404,7 +404,6 @@ Editing an existing moflex takes a few seconds. Each new audio track takes about
 | An over-under film shows as 2D | Over-under is only detected from the file name. Pick **Half / Full over-under** in Source layout, or put `OU` in the name. |
 | macOS: "Moflex Studio can't be opened" / "is damaged" | Right-click → **Open**, or System Settings → Privacy & Security → **Open Anyway**. If it still says damaged: `xattr -dr com.apple.quarantine "/Applications/Moflex Studio.app"`. |
 | Linux: the AppImage won't start ("No suitable fusermount binary") | Install your distribution's `fuse3` package, or run it with `--appimage-extract-and-run`. |
-| Linux: "the Mobiclip encoder needs Wine" | `sudo apt install wine` (or your distribution's equivalent), or choose the open encoder in Settings. |
 | A subtitle stream shows "(image: needs OCR)" | It's PGS/VobSub. Convert it to `.srt` with an OCR tool and add the file instead. |
 | "subtitle N is ... bytes, over 1 MiB" | Split or clean the subtitle file. The player won't load a track over 1 MB. |
 | Search TMDB finds the wrong film | Search by its IMDb id (`tt0109040`, or paste the imdb.com link). |
