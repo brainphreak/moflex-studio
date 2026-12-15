@@ -158,7 +158,8 @@ partial class MainWindow
         toolsNote = mc || oe ? "" : "No moflex encoder: video files can't be converted (moflex editing still works). Download missing tools gets the open one.";
         UpdateToolsLabel();
         toolsReady = py && ff;
-        btnAdd.IsEnabled = btnStart.IsEnabled = btnOpen.IsEnabled = toolsReady && !queueActive;
+        btnAdd.IsEnabled = btnOpen.IsEnabled = toolsReady;       // adding files is fine while the queue runs
+        btnStart.IsEnabled = toolsReady && !queueActive;
         if (!toolsReady) { SetStatus("Python / ffmpeg missing: Settings > Download missing tools."); tabs.SelectedIndex = TabSettings; }
         else if ((lblStatus.Text ?? "") == "" || (lblStatus.Text ?? "").StartsWith("Tools")) SetStatus("Ready. " + (File.Exists(enc) ? "" : "(Mobiclip encoder missing: only moflex editing works.)"));
     }
