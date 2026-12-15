@@ -64,6 +64,7 @@ partial class MainWindow : Window
             await CheckTools(true);
             await RefreshIw3(null);
             await CheckUpdate(false);         // quiet: a status-bar note when there is a newer build
+            if (string.IsNullOrEmpty(SnapDir)) _ = OfferIntelTorch();   // Intel Arc PC, iw3 with NVIDIA's PyTorch: offer the switch
             // files dropped on the exe: one -> editor, several -> queue; --queue forces queueing, --start runs the queue
             var args = Environment.GetCommandLineArgs().Skip(1).Where(a => !a.StartsWith("-psn_")).ToList();
             bool start = args.Remove("--start"), toQ = args.Remove("--queue");

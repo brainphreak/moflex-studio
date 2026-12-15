@@ -135,6 +135,30 @@ partial class MainWindow
         else if (J.B(J.G(iw3Status, "installed"))) SetStatus("iw3 is installed.");
     }
 
+    // Studio's own iw3 was installed with NVIDIA's PyTorch, but this PC has Intel Arc graphics (and no NVIDIA):
+    // offer Intel's PyTorch once at startup, so 2D -> 3D runs on the graphics card instead of the processor
+    async Task OfferIntelTorch()
+    {
+        if (Paths.IsMac || iw3Installing || J.S(J.G(settings, "iw3_torch_offer")) == "no") return;
+        Dict r;
+        try { r = J.D(await Backend.Call("iw3-torch-check")); } catch { return; }
+        if (!J.B(J.G(r, "suggest"))) return;
+        string gpu = J.S(J.G(r, "gpu")); if (string.IsNullOrEmpty(gpu)) gpu = "Intel Arc graphics";
+        var a = await MsgBox.Show(this, "This PC has " + gpu + ", but iw3 was installed with PyTorch for NVIDIA cards, " +
+            "so 2D → 3D runs on the processor (many times slower).\n\nSwitch iw3 to Intel's PyTorch? It downloads about 3 GB; " +
+            "your depth models are kept. You need Intel's current graphics driver.", "2D → 3D on your Intel graphics",
+            "Switch now", "Later", "Don't ask again");
+        if (a == "Don't ask again") { settings["iw3_torch_offer"] = "no"; try { SaveSettings(); } catch { } return; }
+        if (a != "Switch now") return;
+        if (queueActive) { await MsgBox.Show(this, "The queue is running: switch after it finishes (Studio asks again at its next start).", "2D → 3D"); return; }
+        iw3Installing = true; btnIw3Install.IsEnabled = false; lblIw3.Text = "installing...";
+        string err = await RunEvents("iw3-torch-switch");
+        iw3Installing = false; btnIw3Install.IsEnabled = true;
+        await RefreshIw3(null);
+        if (err != null) { SetStatus("Switching iw3's PyTorch failed: " + err); await MsgBox.Show(this, err, "iw3"); }
+        else SetStatus("iw3 now uses Intel's PyTorch.");
+    }
+
     // an iw3 the user already has: checked, then remembered (Settings' iw3 folder)
     async Task UseMyIw3()
     {

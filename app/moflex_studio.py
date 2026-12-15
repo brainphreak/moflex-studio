@@ -1341,6 +1341,47 @@ def iw3_torch_kind():
         return 'xpu'
     return 'cuda'
 
+def iw3_install_torch(nunif, py, env, kind, index, total):
+    """PyTorch for iw3: Intel's (XPU) or the usual one (CUDA; the Apple GPU on a Mac)"""
+    req = 'requirements-torch-xpu.txt' if kind == 'xpu' else 'requirements-torch.txt'
+    if not os.path.isfile(os.path.join(nunif, req)):
+        req = 'requirements-torch.txt'
+    log(f'PyTorch for iw3: {kind} ({req})', 'iw3-install')
+    emit('stage', stage='iw3-install', index=index, total=total,
+         text=('Installing PyTorch for Intel graphics' if kind == 'xpu' else 'Installing PyTorch with graphics-card support')
+         + ' (about 3 GB) -- this takes a while')
+    _run_logged([py, '-m', 'pip', 'install', '--upgrade', 'pip'], nunif, env, 'Updating pip')
+    _run_logged([py, '-m', 'pip', 'install', '--upgrade', '-r', os.path.join(nunif, req)],
+                nunif, env, 'Installing PyTorch')
+
+def iw3_torch_installed(py):
+    """which PyTorch an iw3 Python has, from its dist-info (no import: fast): cuda, xpu, cpu or ''"""
+    import glob
+    b = os.path.dirname(py)
+    for pat in (os.path.join(b, 'Lib', 'site-packages', 'torch-*.dist-info'),
+                os.path.join(os.path.dirname(b), 'lib', 'python3*', 'site-packages', 'torch-*.dist-info')):
+        for d in glob.glob(pat):
+            v = os.path.basename(d)[len('torch-'):-len('.dist-info')]
+            return 'xpu' if '+xpu' in v else 'cuda' if '+cu' in v else 'cpu'
+    return ''
+
+def iw3_torch_check():
+    """Studio's own iw3 has the NVIDIA PyTorch on a PC whose graphics want Intel's: offer the switch"""
+    root, py = iw3_find()
+    own = bool(root) and os.path.abspath(root).startswith(os.path.abspath(IW3_HOME))
+    have = iw3_torch_installed(py) if own else ''
+    want = iw3_torch_kind() if own and not IS_MAC else ''
+    gpu = next((n for n in gpu_names() if 'arc' in n.lower()), '') if want == 'xpu' else ''
+    return {'own': own, 'have': have, 'want': want, 'gpu': gpu, 'suggest': own and want == 'xpu' and have in ('cuda', 'cpu')}
+
+def iw3_torch_switch():
+    """put the PyTorch for this PC's graphics into Studio's own iw3 (events)"""
+    root, py = iw3_find()
+    if not root or not os.path.abspath(root).startswith(os.path.abspath(IW3_HOME)):
+        raise RuntimeError("only Studio's own iw3 can be switched (Install iw3...)")
+    iw3_install_torch(root, py, iw3_env(py), iw3_torch_kind(), 1, 1)
+    emit('done', output=root)
+
 def iw3_install(models=('Distill_Any_L',)):
     """iw3 into app\\iw3 (see above), with the chosen models, its progress as events"""
     import zipfile
@@ -1392,17 +1433,7 @@ def iw3_install(models=('Distill_Any_L',)):
     shutil.move(os.path.join(new, top), old)
     shutil.rmtree(new, ignore_errors=True)
     # 3. PyTorch with graphics-card support (most of the download), then iw3's packages (not its GUI's)
-    kind = iw3_torch_kind()
-    req = 'requirements-torch-xpu.txt' if kind == 'xpu' else 'requirements-torch.txt'
-    if not os.path.isfile(os.path.join(old, req)):
-        req = 'requirements-torch.txt'
-    log(f'PyTorch for iw3: {kind} ({req})', 'iw3-install')
-    emit('stage', stage='iw3-install', index=3, total=total,
-         text=('Installing PyTorch for Intel graphics' if kind == 'xpu' else 'Installing PyTorch with graphics-card support')
-         + ' (about 3 GB) -- this takes a while')
-    _run_logged([py, '-m', 'pip', 'install', '--upgrade', 'pip'], old, env, 'Updating pip')
-    _run_logged([py, '-m', 'pip', 'install', '--upgrade', '-r', os.path.join(old, req)],
-                old, env, 'Installing PyTorch')
+    iw3_install_torch(old, py, env, iw3_torch_kind(), 3, total)
     emit('stage', stage='iw3-install', index=4, total=total, text="Installing iw3's packages")
     _run_logged([py, '-m', 'pip', 'install', '--upgrade', '-r', os.path.join(old, 'requirements.txt')],
                 old, env, "Installing iw3's packages")
@@ -3231,7 +3262,7 @@ def main():
     a = sys.argv[1:]
     if not a:
         print(__doc__); sys.exit(1)
-    if os.name != 'nt' and os.environ.get('MOFLEX_STUDIO_DATA') and a[0] in ('run', 'iw3-install', 'iw3-fetch', 'iw3-import-models'):
+    if os.name != 'nt' and os.environ.get('MOFLEX_STUDIO_DATA') and a[0] in ('run', 'iw3-install', 'iw3-torch-switch', 'iw3-fetch', 'iw3-import-models'):
         _watch_parent()
     try:
         if a[0] == 'probe':
@@ -3253,6 +3284,10 @@ def main():
             iw3_delete_template(a[1]); print(json.dumps({'ok': True}))
         elif a[0] == 'iw3-install':          # iw3-install [MODEL ...] (default Distill_Any_L; "none"); events
             iw3_install([] if a[1:] == ['none'] else a[1:] or ['Distill_Any_L'])
+        elif a[0] == 'iw3-torch-check':      # does Studio's iw3 have the PyTorch this PC's graphics want?
+            print(json.dumps(iw3_torch_check(), indent=1))
+        elif a[0] == 'iw3-torch-switch':     # install that PyTorch; events
+            iw3_torch_switch()
         elif a[0] == 'iw3-fetch':            # iw3-fetch MODEL ...: download models now; events
             iw3_fetch_models(a[1:]); emit('done', output='')
         elif a[0] == 'pair-3d':              # pair-3d FILE.moflex: fix an open-encoder 3D file's eye pairing
