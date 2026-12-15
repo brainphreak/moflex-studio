@@ -53,6 +53,7 @@ partial class MainWindow
     Image picArt; TextBlock lblArt; Button btnArtKeep;
     TextBox txtOutDir, txtOutName; TextBlock lblAutoName; CheckBox chkSuper, chkOverwrite, chkSavePoster;
     bool LastSavePoster() => J.Has(settings, "save_poster") && J.B(J.G(settings, "save_poster"));   // (off until ticked once)
+    bool LastKeepSbs() => J.Has(settings, "keep_sbs") && J.B(J.G(settings, "keep_sbs"));            // the same for 2D -> 3D's SBS video
     CheckBox chkCarry, chkRememberOut;
     const int TabCia = 5, TabSettings = 6;
     // CIA tab: "" = the automatic icon / banner (drawn from the poster and title), else the chosen image

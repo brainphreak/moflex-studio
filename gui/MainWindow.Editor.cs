@@ -245,7 +245,7 @@ partial class MainWindow
             conv3dOver = new Dict();
             if (cv != null) foreach (var kv in cv) if (kv.Key != "enabled" && kv.Key != "template" && kv.Key != "keep_sbs") conv3dOver[kv.Key] = kv.Value;
             chkConv3d.IsChecked = cv != null && J.B(J.G(cv, "enabled"));
-            chkKeepSbs.IsChecked = cv != null && J.B(J.G(cv, "keep_sbs"));
+            chkKeepSbs.IsChecked = cv != null && J.Has(cv, "keep_sbs") ? J.B(J.G(cv, "keep_sbs")) : LastKeepSbs();
             chkConv3d.IsEnabled = kind == "video";
         }
         int br = J.I(J.G(job, "bitrate")); numBitrate.Value = br >= 200 ? Math.Min(8000, br) : numDefBitrate.V();
@@ -966,7 +966,7 @@ partial class MainWindow
         curTmdbId = "";
         txtOutDir.Text = DefaultOutDir(); chkSuper.IsChecked = true; chkOverwrite.IsChecked = false; chkSavePoster.IsChecked = LastSavePoster();
         btnAdd.SetText("Add to queue"); btnCancelEdit.IsVisible = false; lblEditing.Text = "";
-        chkConv3d.IsChecked = false; chkKeepSbs.IsChecked = false; conv3dOver.Clear(); SelectItem(cmbTpl, "best");
+        chkConv3d.IsChecked = false; chkKeepSbs.IsChecked = LastKeepSbs(); conv3dOver.Clear(); SelectItem(cmbTpl, "best");
         UpdateVideoNote(); UpdateAutoName();
         if (tabs.SelectedIndex == TabSettings && toolsReady) tabs.SelectedIndex = 0;
     }
@@ -995,6 +995,7 @@ partial class MainWindow
                 var cv = new Dict(conv3dOver);
                 cv["enabled"] = true; cv["template"] = TplName(); cv["keep_sbs"] = chkKeepSbs.On();
                 job["conv3d"] = cv;
+                if (LastKeepSbs() != chkKeepSbs.On()) { settings["keep_sbs"] = chkKeepSbs.On(); try { SaveSettings(); } catch { } }   // the next file's default
             }
         }
         error = audio1.Validate();
