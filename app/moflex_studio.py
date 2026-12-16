@@ -1299,14 +1299,52 @@ def iw3_fetch_models(models, index=1, total=1, where=None):
                     + iw3_args(c), nunif, env, f'Testing iw3 with {m}')
     shutil.rmtree(tmp, ignore_errors=True)
 
+def _win_display_registry():
+    """the display adapters Windows has drivers for, from the registry (a fallback for when PowerShell
+    can't be asked: may include a card that was taken out)"""
+    import winreg
+    out = []
+    cls = r'SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}'
+    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, cls) as k:
+        for i in range(64):
+            try:
+                sub = winreg.EnumKey(k, i)
+            except OSError:
+                break
+            try:
+                with winreg.OpenKey(k, sub) as d:
+                    vals = []
+                    for v in ('DriverDesc', 'MatchingDeviceId'):
+                        try:
+                            vals.append(str(winreg.QueryValueEx(d, v)[0]))
+                        except OSError:
+                            pass
+                    if vals:
+                        out.append(' | '.join(vals))
+            except OSError:
+                pass
+    return out
+
 def gpu_names():
-    """the graphics chips' names (Windows) or PCI vendor ids (Linux, as 'pci:0x10de'), best effort"""
+    """the graphics chips: on Windows their names and PCI ids ('Intel(R) Arc(TM) B580 Graphics |
+    PCI\\VEN_8086&DEV_E20B&...'); on Linux lspci's lines and PCI vendor ids ('pci:0x10de'). Best effort."""
+    if IS_WIN:
+        out = []
+        try:
+            ps = os.path.join(os.environ.get('SystemRoot') or r'C:\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+            r = subprocess.run([ps if os.path.isfile(ps) else 'powershell', '-NoProfile', '-NonInteractive', '-Command',
+                                "Get-CimInstance Win32_VideoController | ForEach-Object { $_.Name + ' | ' + $_.PNPDeviceID }"],
+                               capture_output=True, text=True, timeout=60, creationflags=NO_WINDOW)
+            out = [x.strip() for x in r.stdout.splitlines() if x.strip().strip('|').strip()]
+        except Exception as ex:
+            print(f'graphics cards: PowerShell failed ({ex})', file=sys.stderr)
+        if not out:
+            try:
+                out = _win_display_registry()
+            except Exception as ex:
+                print(f'graphics cards: registry failed ({ex})', file=sys.stderr)
+        return out
     try:
-        if IS_WIN:
-            r = subprocess.run(['powershell', '-NoProfile', '-Command',
-                                '(Get-CimInstance Win32_VideoController).Name'],
-                               capture_output=True, text=True, timeout=30, creationflags=NO_WINDOW)
-            return [x.strip() for x in r.stdout.splitlines() if x.strip()]
         out = []
         r = run_quiet(['lspci']) if shutil.which('lspci') else None
         if r and r.returncode == 0:
@@ -1321,7 +1359,11 @@ def gpu_names():
     except Exception:
         return []
 
-def iw3_torch_kind():
+# Intel Arc: by name, by code name (lspci), or by PCI id (Windows, also before Intel's driver is in:
+# Alchemist A-series 0x56xx, Battlemage B-series 0xE2xx)
+INTEL_ARC_RE = r'intel.*\barc\b|battlemage|alchemist|\bdg2\b|ven_8086&dev_(56|e2)'
+
+def iw3_torch_kind(names=None):
     """which PyTorch to install for iw3: 'mac', 'cuda' (NVIDIA, and the default) or 'xpu' (Intel Arc
     graphics cards and Core Ultra's built-in Arc graphics). A setting can force cuda or xpu."""
     if IS_MAC:
@@ -1329,15 +1371,14 @@ def iw3_torch_kind():
     want = (S.get('iw3_torch') or '').lower()
     if want in ('cuda', 'xpu'):
         return want
-    names = gpu_names()
-    low = ' | '.join(names).lower()
-    if 'nvidia' in low or 'pci:0x10de' in low:
+    low = ' | '.join(gpu_names() if names is None else names).lower()
+    if 'nvidia' in low or 'pci:0x10de' in low or 'ven_10de' in low:
         return 'cuda'
     if IS_WIN:
-        return 'xpu' if re.search(r'intel.*\barc\b', low) else 'cuda'
+        return 'xpu' if re.search(INTEL_ARC_RE, low) else 'cuda'
     # Linux: lspci names the Arc chips; without lspci, any Intel graphics (PyTorch then falls back to the
     # processor by itself on one it can't use, as the NVIDIA build does without an NVIDIA card)
-    if re.search(r'intel.*\barc\b', low) or ('pci:0x8086' in low and 'intel' not in low):
+    if re.search(INTEL_ARC_RE, low) or ('pci:0x8086' in low and 'intel' not in low):
         return 'xpu'
     return 'cuda'
 
@@ -1355,24 +1396,42 @@ def iw3_install_torch(nunif, py, env, kind, index, total):
                 nunif, env, 'Installing PyTorch')
 
 def iw3_torch_installed(py):
-    """which PyTorch an iw3 Python has, from its dist-info (no import: fast): cuda, xpu, cpu or ''"""
+    """which PyTorch an iw3 Python has, from its dist-info (no import: fast): cuda, xpu, mps, cpu or ''"""
     import glob
+    if not py:
+        return ''
     b = os.path.dirname(py)
-    for pat in (os.path.join(b, 'Lib', 'site-packages', 'torch-*.dist-info'),
+    for pat in (os.path.join(b, 'Lib', 'site-packages', 'torch-*.dist-info'),               # Windows: Studio's, iw3's package
+                os.path.join(os.path.dirname(b), 'Lib', 'site-packages', 'torch-*.dist-info'),  # a Windows venv
                 os.path.join(os.path.dirname(b), 'lib', 'python3*', 'site-packages', 'torch-*.dist-info')):
         for d in glob.glob(pat):
             v = os.path.basename(d)[len('torch-'):-len('.dist-info')]
-            return 'xpu' if '+xpu' in v else 'cuda' if '+cu' in v else 'cpu'
+            if '+xpu' in v:
+                return 'xpu'
+            if '+cu' in v:
+                return 'cuda'
+            # no tag: PyPI's own build, which is the Apple GPU one on a Mac, CUDA on Linux, processor-only on Windows
+            return 'mps' if IS_MAC else 'cpu' if IS_WIN or '+cpu' in v else 'cuda'
     return ''
 
 def iw3_torch_check():
-    """Studio's own iw3 has the NVIDIA PyTorch on a PC whose graphics want Intel's: offer the switch"""
+    """does the iw3 Studio uses have the PyTorch this PC's graphics want? Studio's own iw3 with NVIDIA's
+    PyTorch on an Intel Arc PC: offer the switch (suggest); someone else's iw3 there: offer Studio's own
+    (suggest_own), as Studio doesn't change an iw3 it didn't install"""
     root, py = iw3_find()
     own = bool(root) and os.path.abspath(root).startswith(os.path.abspath(IW3_HOME))
-    have = iw3_torch_installed(py) if own else ''
-    want = iw3_torch_kind() if own and not IS_MAC else ''
-    gpu = next((n for n in gpu_names() if 'arc' in n.lower()), '') if want == 'xpu' else ''
-    return {'own': own, 'have': have, 'want': want, 'gpu': gpu, 'suggest': own and want == 'xpu' and have in ('cuda', 'cpu')}
+    have = iw3_torch_installed(py) if root else ''
+    names = [] if IS_MAC else gpu_names()
+    want = '' if IS_MAC else iw3_torch_kind(names)
+    gpu = ''
+    if want == 'xpu':
+        gpu = next((n.split(' | ')[0] for n in names if re.search(INTEL_ARC_RE, n.lower())), '')
+        if gpu.lower().startswith('microsoft basic'):
+            gpu = 'Intel Arc graphics (its driver is not installed yet)'
+    wrong = bool(root) and want == 'xpu' and have in ('cuda', 'cpu')
+    r = {'own': own, 'dir': root or '', 'have': have, 'want': want, 'gpu': gpu, 'gpus': names,
+         'suggest': own and wrong, 'suggest_own': wrong and not own}
+    return r
 
 def iw3_torch_switch():
     """put the PyTorch for this PC's graphics into Studio's own iw3 (events)"""
@@ -3302,7 +3361,7 @@ def main():
             iw3_delete_model(a[1]); print(json.dumps({'ok': True}))
         elif a[0] == 'iw3-status':    # for the 2D to 3D panel: is iw3 here, and what it offers
             root, py = iw3_find()
-            print(json.dumps({'installed': bool(root), 'dir': root or '', 'looked': iw3_dirs(),
+            print(json.dumps({'installed': bool(root), 'dir': root or '', 'looked': iw3_dirs(), 'torch': iw3_torch_installed(py),
                               'models': IW3_MODELS, 'catalog': iw3_catalog(),
                               'defaults': IW3_DEFAULTS, 'templates': iw3_templates()}, indent=1))
         else:

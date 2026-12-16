@@ -46,7 +46,12 @@ partial class MainWindow
         }
         finally { tplRefilling = false; }
         bool ok = J.B(J.G(iw3Status, "installed"));
-        lblIw3.Text = ok ? "iw3 found" : "iw3 not installed";
+        string torch = J.S(J.G(iw3Status, "torch"));
+        lblIw3.Text = !ok ? "iw3 not installed" : torch == "cuda" ? "iw3: NVIDIA GPU" : torch == "xpu" ? "iw3: Intel GPU" :
+            torch == "mps" ? "iw3: Apple GPU" : torch == "cpu" ? "iw3: processor only" : "iw3 found";
+        ToolTip.SetTip(lblIw3, ok ? "iw3 in " + J.S(J.G(iw3Status, "dir")) + (torch == "" ? "" : "\nPyTorch built for: " +
+            (torch == "cuda" ? "NVIDIA graphics cards" : torch == "xpu" ? "Intel Arc graphics" : torch == "mps" ? "the Apple GPU" :
+             "the processor only (no graphics card: very slow)")) : null);
         btnIw3Install.SetText("Install iw3...");
         btnIw3Install.IsVisible = !ok;
         UpdateToolsLabel();
@@ -139,23 +144,42 @@ partial class MainWindow
     // offer Intel's PyTorch once at startup, so 2D -> 3D runs on the graphics card instead of the processor
     async Task OfferIntelTorch()
     {
-        if (Paths.IsMac || iw3Installing || J.S(J.G(settings, "iw3_torch_offer")) == "no") return;
+        if (Paths.IsMac || iw3Installing) return;
         Dict r;
-        try { r = J.D(await Backend.Call("iw3-torch-check")); } catch { return; }
-        if (!J.B(J.G(r, "suggest"))) return;
+        try { r = J.D(await Backend.Call("iw3-torch-check")); }
+        catch (Exception ex) { Log("iw3 PyTorch check failed: " + ex.Message); return; }
+        Log("Graphics: " + string.Join("; ", J.A(J.G(r, "gpus")).Select(x => J.S(x))) + " -> iw3 wants " + J.S(J.G(r, "want")) +
+            " PyTorch, has " + (J.S(J.G(r, "have")) is var h && h != "" ? h : "none") + (J.B(J.G(r, "own")) ? "" : " (not Studio's own iw3)"));
+        bool own = J.B(J.G(r, "suggest")), other = J.B(J.G(r, "suggest_own"));
+        if (!own && !other) return;
+        if (J.S(J.G(settings, "iw3_torch_offer")) == "no") return;
         string gpu = J.S(J.G(r, "gpu")); if (string.IsNullOrEmpty(gpu)) gpu = "Intel Arc graphics";
-        var a = await MsgBox.Show(this, "This PC has " + gpu + ", but iw3 was installed with PyTorch for NVIDIA cards, " +
-            "so 2D → 3D runs on the processor (many times slower).\n\nSwitch iw3 to Intel's PyTorch? It downloads about 3 GB; " +
-            "your depth models are kept. You need Intel's current graphics driver.", "2D → 3D on your Intel graphics",
-            "Switch now", "Later", "Don't ask again");
+        string a = own
+            ? await MsgBox.Show(this, "This PC has " + gpu + ", but iw3 was installed with PyTorch for NVIDIA cards, " +
+                "so 2D → 3D runs on the processor (many times slower).\n\nSwitch iw3 to Intel's PyTorch? It downloads about 3 GB; " +
+                "your depth models are kept. You need Intel's current graphics driver.", "2D → 3D on your Intel graphics",
+                "Switch now", "Later", "Don't ask again")
+            : await MsgBox.Show(this, "This PC has " + gpu + ", but the iw3 Studio is using (" + J.S(J.G(r, "dir")) + ") has PyTorch " +
+                "for NVIDIA cards, so 2D → 3D runs on the processor (many times slower).\n\nInstall Studio's own iw3 with Intel's PyTorch? " +
+                "It downloads about 3 GB into Studio's folder and uses the depth models your iw3 already has; your iw3 itself is left " +
+                "as it is. You need Intel's current graphics driver.", "2D → 3D on your Intel graphics",
+                "Install", "Later", "Don't ask again");
         if (a == "Don't ask again") { settings["iw3_torch_offer"] = "no"; try { SaveSettings(); } catch { } return; }
-        if (a != "Switch now") return;
-        if (queueActive) { await MsgBox.Show(this, "The queue is running: switch after it finishes (Studio asks again at its next start).", "2D → 3D"); return; }
+        if (a != "Switch now" && a != "Install") return;
+        if (queueActive) { await MsgBox.Show(this, "The queue is running: do this after it finishes (Studio asks again at its next start).", "2D → 3D"); return; }
         iw3Installing = true; btnIw3Install.IsEnabled = false; lblIw3.Text = "installing...";
-        string err = await RunEvents("iw3-torch-switch");
+        string err;
+        if (own) err = await RunEvents("iw3-torch-switch");
+        else
+        {
+            string old = J.S(J.G(r, "dir"));
+            if (J.S(J.G(settings, "iw3_dir")) != "") { settings["iw3_dir"] = ""; try { SaveSettings(); } catch { } }   // Studio's own comes next
+            err = await RunEvents("iw3-install", "none");
+            if (err == null && Directory.Exists(old)) err = await RunEvents("iw3-import-models", old);
+        }
         iw3Installing = false; btnIw3Install.IsEnabled = true;
         await RefreshIw3(null);
-        if (err != null) { SetStatus("Switching iw3's PyTorch failed: " + err); await MsgBox.Show(this, err, "iw3"); }
+        if (err != null) { SetStatus("Setting up iw3 for Intel graphics failed: " + err); await MsgBox.Show(this, err, "iw3"); }
         else SetStatus("iw3 now uses Intel's PyTorch.");
     }
 
