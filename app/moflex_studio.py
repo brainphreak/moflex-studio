@@ -1314,7 +1314,7 @@ def _win_display_registry():
             try:
                 with winreg.OpenKey(k, sub) as d:
                     vals = []
-                    for v in ('DriverDesc', 'MatchingDeviceId'):
+                    for v in ('DriverDesc', 'MatchingDeviceId', 'DriverVersion'):
                         try:
                             vals.append(str(winreg.QueryValueEx(d, v)[0]))
                         except OSError:
@@ -1333,7 +1333,7 @@ def gpu_names():
         try:
             ps = os.path.join(os.environ.get('SystemRoot') or r'C:\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
             r = subprocess.run([ps if os.path.isfile(ps) else 'powershell', '-NoProfile', '-NonInteractive', '-Command',
-                                "Get-CimInstance Win32_VideoController | ForEach-Object { $_.Name + ' | ' + $_.PNPDeviceID }"],
+                                "Get-CimInstance Win32_VideoController | ForEach-Object { $_.Name + ' | ' + $_.PNPDeviceID + ' | ' + $_.DriverVersion }"],
                                capture_output=True, text=True, timeout=60, creationflags=NO_WINDOW)
             out = [x.strip() for x in r.stdout.splitlines() if x.strip().strip('|').strip()]
         except Exception as ex:
@@ -1432,6 +1432,62 @@ def iw3_torch_check():
     r = {'own': own, 'dir': root or '', 'have': have, 'want': want, 'gpu': gpu, 'gpus': names,
          'suggest': own and wrong, 'suggest_own': wrong and not own}
     return r
+
+IW3_GPU_PROBE = r"""
+import json, torch
+r = {'version': torch.__version__}
+try:
+    if torch.cuda.is_available():
+        r.update(dev='cuda', name=torch.cuda.get_device_name(0))
+    elif hasattr(torch, 'xpu') and torch.xpu.is_available():
+        r.update(dev='xpu', name=torch.xpu.get_device_name(0))
+    elif torch.backends.mps.is_available():
+        r.update(dev='mps', name='Apple GPU')
+    else:
+        r['dev'] = 'cpu'
+except Exception as ex:
+    r.update(dev='cpu', err=str(ex)[-300:])
+print(json.dumps(r))
+"""
+
+def iw3_gpu_check():
+    """does iw3's PyTorch actually reach the graphics card? (iw3 falls back to the processor without a word
+    when it doesn't: usually an old driver.) dev = what iw3 runs on; hint = what to do about it, or ''"""
+    root, py = iw3_find()
+    if not root:
+        return {'installed': False}
+    have = iw3_torch_installed(py)
+    out = {'installed': True, 'have': have, 'dev': 'cpu', 'name': '', 'hint': '', 'gpu': '', 'driver': ''}
+    try:
+        p = subprocess.run([py, '-c', IW3_GPU_PROBE], cwd=root, capture_output=True, text=True, timeout=180,
+                           env=iw3_env(py), creationflags=NO_WINDOW)
+        out.update(json.loads((p.stdout.strip().splitlines() or ['{}'])[-1]))
+        if p.returncode != 0:
+            out['err'] = (p.stderr.strip().splitlines() or ['?'])[-1][-300:]
+    except Exception as ex:
+        out['err'] = str(ex)[-300:]
+    if out['dev'] != 'cpu' or IS_MAC:
+        return out
+    names = gpu_names()
+    def card(test):
+        for n in names:
+            if test(n.lower()):
+                parts = [x.strip() for x in n.split(' | ')]
+                return parts[0], (parts[2] if len(parts) > 2 and not parts[2].lower().startswith('pci') else '')
+        return '', ''
+    nv = card(lambda l: 'nvidia' in l or 'ven_10de' in l or 'pci:0x10de' in l)
+    arc = card(lambda l: re.search(INTEL_ARC_RE, l))
+    if have == 'xpu' and arc[0]:
+        out.update(gpu=arc[0], driver=arc[1],
+                   hint=f"iw3 can't use your {arc[0]}" + (f" (driver {arc[1]})" if arc[1] else '') +
+                   ": install the latest Intel Arc graphics driver from intel.com (not the one Windows Update offers), "
+                   "then restart the PC. Until then 2D → 3D runs on the processor, many times slower.")
+    elif have == 'cuda' and nv[0]:
+        out.update(gpu=nv[0], driver=nv[1],
+                   hint=f"iw3 can't use your {nv[0]}" + (f" (driver {nv[1]})" if nv[1] else '') +
+                   ": install the latest NVIDIA driver from nvidia.com, then restart the PC. Until then 2D → 3D "
+                   "runs on the processor, many times slower.")
+    return out
 
 def iw3_torch_switch():
     """put the PyTorch for this PC's graphics into Studio's own iw3 (events)"""
@@ -3345,6 +3401,8 @@ def main():
             iw3_install([] if a[1:] == ['none'] else a[1:] or ['Distill_Any_L'])
         elif a[0] == 'iw3-torch-check':      # does Studio's iw3 have the PyTorch this PC's graphics want?
             print(json.dumps(iw3_torch_check(), indent=1))
+        elif a[0] == 'iw3-gpu-check':        # does iw3's PyTorch reach the graphics card? (a few seconds)
+            print(json.dumps(iw3_gpu_check(), indent=1))
         elif a[0] == 'iw3-torch-switch':     # install that PyTorch; events
             iw3_torch_switch()
         elif a[0] == 'iw3-fetch':            # iw3-fetch MODEL ...: download models now; events

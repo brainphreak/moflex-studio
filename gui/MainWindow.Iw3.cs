@@ -52,6 +52,7 @@ partial class MainWindow
         ToolTip.SetTip(lblIw3, ok ? "iw3 in " + J.S(J.G(iw3Status, "dir")) + (torch == "" ? "" : "\nPyTorch built for: " +
             (torch == "cuda" ? "NVIDIA graphics cards" : torch == "xpu" ? "Intel Arc graphics" : torch == "mps" ? "the Apple GPU" :
              "the processor only (no graphics card: very slow)")) : null);
+        if (ok && iw3Gpu != null) ShowIw3Gpu();
         btnIw3Install.SetText("Install iw3...");
         btnIw3Install.IsVisible = !ok;
         UpdateToolsLabel();
@@ -137,22 +138,53 @@ partial class MainWindow
         iw3Installing = false; btnIw3Install.IsEnabled = true;
         await RefreshIw3(null);
         if (err != null) { SetStatus("iw3 install failed: " + err); await MsgBox.Show(this, err, "iw3 install failed"); }
-        else if (J.B(J.G(iw3Status, "installed"))) SetStatus("iw3 is installed.");
+        else if (J.B(J.G(iw3Status, "installed"))) { SetStatus("iw3 is installed."); iw3Gpu = null; await CheckIw3Gpu(true); }
+    }
+
+    // what iw3 really runs on (iw3-gpu-check: PyTorch asked for the card), shown on the panel's label;
+    // a card PyTorch can't reach (an old driver, typically) gets a warning, once unless told not to
+    Dict iw3Gpu;
+    void ShowIw3Gpu()
+    {
+        string dev = J.S(J.G(iw3Gpu, "dev")), name = J.S(J.G(iw3Gpu, "name")), hint = J.S(J.G(iw3Gpu, "hint"));
+        lblIw3.Text = dev == "cuda" ? "iw3: NVIDIA GPU" : dev == "xpu" ? "iw3: Intel GPU" : dev == "mps" ? "iw3: Apple GPU" :
+            hint != "" ? "iw3: processor (driver!)" : "iw3: processor only";
+        ToolTip.SetTip(lblIw3, "iw3 in " + J.S(J.G(iw3Status, "dir")) + "\n" +
+            (dev == "cpu" ? (hint != "" ? hint : "No graphics card PyTorch can use: 2D → 3D runs on the processor (very slow).")
+                          : "Runs on " + name + " (PyTorch " + J.S(J.G(iw3Gpu, "version")) + ")"));
+    }
+
+    async Task CheckIw3Gpu(bool loud)
+    {
+        if (!J.B(J.G(iw3Status, "installed"))) return;
+        Dict r;
+        try { r = J.D(await Backend.Call("iw3-gpu-check")); }
+        catch (Exception ex) { Log("iw3 graphics check failed: " + ex.Message); return; }
+        iw3Gpu = r; ShowIw3Gpu();
+        string dev = J.S(J.G(r, "dev")), hint = J.S(J.G(r, "hint")), err = J.S(J.G(r, "err"));
+        Log("iw3 runs on: " + (dev == "cpu" ? "the processor" : J.S(J.G(r, "name"))) + " (PyTorch " + J.S(J.G(r, "version")) + ")" +
+            (err != "" ? " -- " + err : ""));
+        if (hint == "") return;
+        SetStatus(hint);
+        if (!loud && J.S(J.G(settings, "iw3_gpu_warn")) == "no") return;
+        var a = loud ? await MsgBox.Show(this, hint, "2D → 3D: graphics driver")
+                     : await MsgBox.Show(this, hint, "2D → 3D: graphics driver", "OK", "Don't show again");
+        if (a == "Don't show again") { settings["iw3_gpu_warn"] = "no"; try { SaveSettings(); } catch { } }
     }
 
     // Studio's own iw3 was installed with NVIDIA's PyTorch, but this PC has Intel Arc graphics (and no NVIDIA):
     // offer Intel's PyTorch once at startup, so 2D -> 3D runs on the graphics card instead of the processor
     async Task OfferIntelTorch()
     {
-        if (Paths.IsMac || iw3Installing) return;
+        if (iw3Installing) return;
+        if (Paths.IsMac) { await CheckIw3Gpu(false); return; }
         Dict r;
         try { r = J.D(await Backend.Call("iw3-torch-check")); }
         catch (Exception ex) { Log("iw3 PyTorch check failed: " + ex.Message); return; }
         Log("Graphics: " + string.Join("; ", J.A(J.G(r, "gpus")).Select(x => J.S(x))) + " -> iw3 wants " + J.S(J.G(r, "want")) +
             " PyTorch, has " + (J.S(J.G(r, "have")) is var h && h != "" ? h : "none") + (J.B(J.G(r, "own")) ? "" : " (not Studio's own iw3)"));
         bool own = J.B(J.G(r, "suggest")), other = J.B(J.G(r, "suggest_own"));
-        if (!own && !other) return;
-        if (J.S(J.G(settings, "iw3_torch_offer")) == "no") return;
+        if ((!own && !other) || J.S(J.G(settings, "iw3_torch_offer")) == "no") { await CheckIw3Gpu(false); return; }
         string gpu = J.S(J.G(r, "gpu")); if (string.IsNullOrEmpty(gpu)) gpu = "Intel Arc graphics";
         string a = own
             ? await MsgBox.Show(this, "This PC has " + gpu + ", but iw3 was installed with PyTorch for NVIDIA cards, " +
@@ -180,7 +212,7 @@ partial class MainWindow
         iw3Installing = false; btnIw3Install.IsEnabled = true;
         await RefreshIw3(null);
         if (err != null) { SetStatus("Setting up iw3 for Intel graphics failed: " + err); await MsgBox.Show(this, err, "iw3"); }
-        else SetStatus("iw3 now uses Intel's PyTorch.");
+        else { SetStatus("iw3 now uses Intel's PyTorch."); iw3Gpu = null; await CheckIw3Gpu(true); }
     }
 
     // an iw3 the user already has: checked, then remembered (Settings' iw3 folder)
