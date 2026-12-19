@@ -351,6 +351,7 @@ partial class MainWindow
         var nEdX = U.N(70, 0, 20, 1, 0, (decimal)J.F(ed.Length > 0 ? ed[0] : 0));
         var nEdY = U.N(70, 0, 20, 1, 0, (decimal)J.F(ed.Length > 1 ? ed[1] : (ed.Length > 0 ? ed[0] : 0)));
         row(col1, "Edge fix  (x, y)", U.H(nEdX, nEdY));
+        var kAa = (CheckBox)row(col1, "", new CheckBox { Content = "Depth antialiasing (smoother hair and outlines)", IsChecked = J.B(J.G(c, "depth_aa")) });
         var kEma = (CheckBox)row(col1, "", new CheckBox { Content = "Flicker reduction (EMA)", IsChecked = J.B(J.G(c, "ema")) });
         var nEmaD = (NumericUpDown)row(col1, "  EMA decay", num(J.G(c, "ema_decay"), 0, 1, 0.01m, 2));
         var nEmaB = (NumericUpDown)row(col1, "  EMA buffer (frames)", num(J.G(c, "ema_buffer"), 1, 300, 1, 0));
@@ -400,7 +401,7 @@ partial class MainWindow
             { "model", cModel.SelectedItem is Item mi ? (string)mi.Tag : curModel }, { "divergence", (double)nDiv.V() }, { "convergence", (double)nConv.V() },
             { "convergence_mode", cCm.SelectedItem as string ?? "" }, { "ipd_offset", (int)nIpd.V() }, { "synthetic_view", cSyn.SelectedItem as string ?? "" }, { "method", cMeth.SelectedItem as string ?? "" },
             { "stereo_width", (int)nSw.V() }, { "resolution", (int)nRes.V() }, { "limit_resolution", kLim.On() },
-            { "foreground_scale", (double)nFg.V() }, { "edge_dilation", new object[] { (int)nEdX.V(), (int)nEdY.V() } },
+            { "foreground_scale", (double)nFg.V() }, { "edge_dilation", new object[] { (int)nEdX.V(), (int)nEdY.V() } }, { "depth_aa", kAa.On() },
             { "ema", kEma.On() }, { "ema_decay", (double)nEmaD.V() }, { "ema_buffer", (int)nEmaB.V() },
             { "scene_detect", kScene.On() }, { "preserve_border", kBorder.On() }, { "crf", (int)nCrf.V() },
             { "preset", val(cPreset) }, { "tune", val(cTune) }, { "pix_fmt", val(cPix) }, { "colorspace", val(cCs) },

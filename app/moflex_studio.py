@@ -1742,7 +1742,7 @@ def iw3_label(c):
     ed = '/'.join(str(x) for x in (ed if isinstance(ed, list) else [ed]))
     return (f"iw3 {c.get('template', 'custom')}: {c['model']}{' tta' if c.get('tta') else ''} d{c['divergence']} c{c['convergence']}"
             f"{' ' + c['convergence_mode'] if c['convergence_mode'] != 'constant' else ''} {c['method']}"
-            f" r{c.get('resolution') or 'def'} e{ed}{' ema' + str(c['ema_decay']) if c.get('ema') else ''}")
+            f" r{c.get('resolution') or 'def'} e{ed}{' aa' if c.get('depth_aa') else ''}{' ema' + str(c['ema_decay']) if c.get('ema') else ''}")
 
 def iw3_convert(job, info, out):
     """the source's picture made 3D by iw3, into out (full side-by-side), with progress"""
