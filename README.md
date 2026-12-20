@@ -330,15 +330,16 @@ One CIA with up to **27 films or episodes**, e.g. a whole season or a film serie
 |---|---|
 | **Add to queue** | Adds the editor's settings as a job, then clears the editor. |
 | **Edit** (or double-click) | Loads a job back into the editor. The button becomes **Update item**; **Cancel edit** discards your changes. The running job can't be edited. |
-| **Remove / Up / Down** | Manage the jobs. Several can be selected. The Delete key removes too (Backspace on a Mac). |
-| **Clear finished** | Removes the jobs that are done. |
-| **Start queue** | Runs every Pending job, top to bottom. Jobs marked Error, Stopped or Interrupted run again. If the editor holds a file that isn't queued yet, Studio asks whether to add it first. |
+| **Remove / Up / Down** | Manage the jobs. Shift-click or Ctrl-click (Cmd-click on a Mac) selects several, so Remove takes them all at once. The Delete key removes too (Backspace on a Mac). |
+| **Clear done** | Removes the jobs that are done. |
+| **Clear all** | Removes every job except a running one, after asking. Only the list is cleared: converted files stay where they are. |
+| **Start queue** | Runs every Pending job, top to bottom. Interrupted jobs run again. If some jobs are marked Error or Stopped and there are new ones too, Studio asks whether to retry them as well; with nothing else to do, Start retries them. If the editor holds a file that isn't queued yet, Studio asks whether to add it first. |
 | **Pause / Resume** | Freezes the running job, the encoder included, exactly where it is. Resume carries on from there with nothing lost. |
 | **Stop** | Ends the running job and deletes its temporary files. Its status becomes **Stopped**, and Start runs it again from the beginning. |
 
 - **Status colours:** green is done, red is an error (hover over it for the reason), orange is stopped, interrupted or paused.
 - Double-click a **Done** job to show its file in Explorer / Finder / your file manager. Hover over any job to see its source, output and any error.
-- **The queue is saved all the time** (`queue.json`). If Studio, the computer or the power dies mid-job, reopen Studio: the interrupted job is back to Pending and the finished ones stay done. Click Start to carry on.
+- **The queue is saved all the time** (`queue.json`). If Studio, the computer or the power dies mid-job, reopen Studio: the interrupted job is back to Pending and the finished ones stay done. Click Start to carry on. Studio writes the file again when it closes, so to empty the queue use **Clear all** rather than deleting `queue.json` while Studio is open.
 - **A crash never leaves anything running.** ffmpeg, the encoder (and Wine) are tied to Studio and end with it. Leftover temporary files are deleted the next time Studio starts.
 - **Length check:** if the source's audio runs longer than its video (an interrupted 2D-to-3D conversion, for example), the extra audio is cut so it ends with the picture, and the job finishes as **Done - check log** with a warning saying how much was cut. There's also a warning when the video comes out more than 2 seconds shorter than the source says.
 - The log under the progress bar shows each job's details. Each job also gets its own log file in the data folder's `logs`.

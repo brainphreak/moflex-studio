@@ -61,6 +61,36 @@ partial class MainWindow
         SaveQueue();
     }
 
+    // everything that isn't running; the queue was hundreds of items long for some users, removable only by hand
+    async Task ClearAllQ()
+    {
+        var gone = queue.Where(q => q != running).ToList();
+        if (gone.Count == 0) return;
+        var r = await MsgBox.Show(this, "Remove all " + gone.Count + " items from the queue" + (running != null ? " (except the one running)" : "") +
+            "?\n\nConverted files stay where they are: only the list is cleared.", "Clear all", "Remove all", "Cancel");
+        if (r != "Remove all") return;
+        foreach (var q in gone) { if (q == editing) ClearEditor(); queue.Remove(q); lvQueue.Remove(q.Lvi); }
+        SaveQueue();
+    }
+
+    // Start retries failed and stopped items too: ask first when there is also new work, so a long-forgotten
+    // pile of them isn't converted again unasked
+    async Task StartQueueAsking()
+    {
+        if (queueActive) return;
+        int old = queue.Count(q => q.Status == "Stopped" || q.Status.StartsWith("Error"));
+        bool fresh = queue.Any(q => q.Status == "Pending" || q.Status == "Interrupted");
+        bool retry = true;
+        if (old > 0 && fresh)
+        {
+            var r = await MsgBox.Show(this, old + (old == 1 ? " item" : " items") + " in the queue failed or were stopped earlier.\n\n" +
+                "Try them again as well?\n\nNo: run only the new items (the others stay in the list as they are).", "Start", "Yes", "No", "Cancel");
+            if (r == "Cancel" || r == null) return;
+            retry = r == "Yes";
+        }
+        StartQueue(retry);
+    }
+
     void MoveQ(int dir)
     {
         var q = SelectedQ(); if (q == null) return;
@@ -124,12 +154,12 @@ partial class MainWindow
         return true;
     }
 
-    void StartQueue()
+    void StartQueue(bool retry = true)
     {
         if (queueActive) return;
-        if (!queue.Any(q => q.Status == "Pending" || q.Status == "Interrupted" || q.Status == "Stopped" || q.Status.StartsWith("Error")))
+        if (!queue.Any(q => q.Status == "Pending" || q.Status == "Interrupted" || (retry && (q.Status == "Stopped" || q.Status.StartsWith("Error")))))
         { SetStatus("Nothing to do: add something to the queue first."); return; }
-        foreach (var q in queue.Where(q => q.Status == "Stopped" || q.Status.StartsWith("Error"))) { q.Status = "Pending"; q.Error = ""; RefreshQ(q); }
+        if (retry) foreach (var q in queue.Where(q => q.Status == "Stopped" || q.Status.StartsWith("Error"))) { q.Status = "Pending"; q.Error = ""; RefreshQ(q); }
         stopRequested = false;
         SetRunningUi(true);
         RunNext();

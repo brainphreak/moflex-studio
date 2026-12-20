@@ -70,7 +70,7 @@ partial class MainWindow
     Button btnUpdate; TextBlock lblVersion; string updateVer, updateMd5;
     Button btnAdd, btnClear, btnCancelEdit; TextBlock lblEditing;
     // queue + progress
-    Table lvQueue; Button btnStart, btnPause, btnStop, btnEdit, btnRemove, btnUp, btnDown, btnClearDone;
+    Table lvQueue; Button btnStart, btnPause, btnStop, btnEdit, btnRemove, btnUp, btnDown, btnClearDone, btnClearAll;
     TextBlock lblStage, lblDetail, lblStatus; ProgressBar pbStage, pbTools; TextBox txtLog;
 
     static ScrollViewer Page(Control c) => new() { Content = c, Padding = new Thickness(10, 8, 10, 8), HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
@@ -470,9 +470,10 @@ partial class MainWindow
         root.Children.Add(qc.At(0, 1));
         lvQueue = new Table(("Queue", 0), ("Status", 128));
         lvQueue.List.SelectionMode = SelectionMode.Multiple;
+        ToolTip.SetTip(lvQueue.List, "Shift-click or Ctrl-click (Cmd-click on a Mac) to pick several items, then Remove or the Delete key.");
         qc.Children.Add(Table.Framed(lvQueue).At(0, 0));
-        btnEdit = U.B("Edit"); btnRemove = U.B("Remove"); btnUp = U.B("Up"); btnDown = U.B("Down"); btnClearDone = U.B("Clear finished");
-        qc.Children.Add(SpreadRow(new[] { btnEdit, btnRemove, btnUp, btnDown, btnClearDone }, new[] { 62, 66, 48, 52, 104 }).At(1, 0));
+        btnEdit = U.B("Edit"); btnRemove = U.B("Remove"); btnUp = U.B("Up"); btnDown = U.B("Down"); btnClearDone = U.B("Clear done"); btnClearAll = U.B("Clear all");
+        qc.Children.Add(SpreadRow(new[] { btnEdit, btnRemove, btnUp, btnDown, btnClearDone, btnClearAll }, new[] { 62, 66, 48, 52, 86, 76 }).At(1, 0));
         btnStart = U.B("Start queue", 0, 32); btnStart.FontWeight = FontWeight.Bold;
         btnPause = U.B("Pause", 0, 32); btnPause.IsEnabled = false;
         btnStop = U.B("Stop", 0, 32); btnStop.IsEnabled = false;
@@ -501,7 +502,10 @@ partial class MainWindow
             foreach (var q in queue.Where(x => x.Status.StartsWith("Done")).ToList()) { queue.Remove(q); lvQueue.Remove(q.Lvi); }
             SaveQueue();
         };
-        btnStart.Click += async (s, e) => { if (await QueueEditorFirst()) StartQueue(); };
+        ToolTip.SetTip(btnClearDone, "Remove the finished items from the list (the converted files stay).");
+        ToolTip.SetTip(btnClearAll, "Remove every item from the list, after asking (the converted files stay).");
+        btnClearAll.Click += async (s, e) => await ClearAllQ();
+        btnStart.Click += async (s, e) => { if (await QueueEditorFirst()) await StartQueueAsking(); };
         btnStop.Click += (s, e) => StopQueue();
         btnPause.Click += (s, e) => TogglePause();
 
