@@ -35,6 +35,23 @@ partial class MainWindow
         var files = Expand(paths).ToList();
         if (files.Count == 0) return;
         if (files.Count == 1 && !toQueue) { await LoadSource(files[0], null); return; }
+        // dropping a show's folder for one new episode queued every old one again, already-converted ones
+        // included (they looked like the finished items turned back to Pending): ask about those first
+        bool Same(string a, string b) => string.Equals(Path.GetFullPath(a), Path.GetFullPath(b), Paths.IsMac || OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+        var known = files.Where(f => queue.Any(q => { try { return Same(J.S(J.G(q.Job, "source")), f); } catch { return false; } })).ToList();
+        if (known.Count > 0)
+        {
+            int done = known.Count(f => queue.Any(q => q.Status.StartsWith("Done") && Same(J.S(J.G(q.Job, "source")), f)));
+            string msg = known.Count == files.Count
+                ? (files.Count == 1 ? "This file is" : "All " + files.Count + " files are") + " already in the queue"
+                : known.Count + " of the " + files.Count + " files are already in the queue";
+            msg += done > 0 ? " (" + (done == known.Count ? (known.Count == 1 ? "already converted" : "all already converted") : done + " already converted") + ")." : ".";
+            var r = await MsgBox.Show(this, msg + "\n\nSkip: add only the files that aren't in the queue.\nAdd again: queue them once more (they will be converted again).",
+                "Add to queue", "Skip", "Add again", "Cancel");
+            if (r == "Cancel" || r == null) return;
+            if (r == "Skip") files = files.Except(known).ToList();
+            if (files.Count == 0) { SetStatus("Nothing new to queue."); return; }
+        }
         int n = 0;
         foreach (var f in files)
         {
